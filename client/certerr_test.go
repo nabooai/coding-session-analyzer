@@ -64,7 +64,7 @@ func TestShipOnCertificateErrorLogsCertificateAndFlagsExit(t *testing.T) {
 	log.SetOutput(&buf)
 	defer log.SetOutput(os.Stderr)
 
-	ok, down := send(untrustedServer(t).URL, "s", path)
+	ok, down, _ := send(untrustedServer(t).URL, "s", path)
 
 	if ok || !down {
 		t.Errorf("send = (%v, %v), want (false, true)", ok, down)

@@ -507,11 +507,11 @@ func TestSendStatusCode(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if ok, down := send(srv.URL, "s", path); ok || !down {
+	if ok, down, _ := send(srv.URL, "s", path); ok || !down {
 		t.Fatal("non-2xx must return ok=false, down=true (retry), even with a JSON body")
 	}
 	status = http.StatusOK
-	if ok, _ := send(srv.URL, "s", path); !ok {
+	if ok, _, _ := send(srv.URL, "s", path); !ok {
 		t.Fatal("200 ok=true must return true")
 	}
 }
@@ -895,7 +895,7 @@ func TestSendCarriesBearer(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if ok, _ := send(srv.URL, "s", path); !ok {
+	if ok, _, _ := send(srv.URL, "s", path); !ok {
 		t.Fatal("send must succeed when the bearer authenticates it")
 	}
 	if gotAuth != "Bearer trial-secret" {
@@ -1076,12 +1076,12 @@ func TestRetryAfter(t *testing.T) {
 // TestSendDownFlag: a LOCAL read failure must not trip the server-down backoff (it would stall
 // every other session over one unreadable file), but a dead server must.
 func TestSendDownFlag(t *testing.T) {
-	if ok, down := send("http://127.0.0.1:1/", "s", filepath.Join(t.TempDir(), "missing.jsonl")); ok || down {
+	if ok, down, _ := send("http://127.0.0.1:1/", "s", filepath.Join(t.TempDir(), "missing.jsonl")); ok || down {
 		t.Fatal("unreadable local file must be ok=false, down=false")
 	}
 	f := filepath.Join(t.TempDir(), "s.jsonl")
 	os.WriteFile(f, []byte("{}\n"), 0o600)
-	if ok, down := send("http://127.0.0.1:1", "s", f); ok || !down {
+	if ok, down, _ := send("http://127.0.0.1:1", "s", f); ok || !down {
 		t.Fatal("connection refused must be ok=false, down=true")
 	}
 }

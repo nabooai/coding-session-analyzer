@@ -10,7 +10,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -216,18 +215,82 @@ type session struct {
 
 // entries maps session_id (basename sans .jsonl) -> {path, mtime} for every session under root.
 func entries(root string) map[string]session {
+	return newScanner(root).scan()
+}
+
+// scanner is entries() for a polling loop. It keeps each directory's listing (its subdirectories
+// and *.jsonl names) and re-reads a directory only when the directory's own mtime moves, so a tick
+// costs one lstat per directory and per transcript, not a readdir of every file under root.
+type scanner struct {
+	root string
+	dirs map[string]dirListing
+}
+
+type dirListing struct {
+	mtime  time.Time
+	readAt time.Time
+	ents   []listEntry
+}
+
+type listEntry struct {
+	name  string
+	isDir bool
+}
+
+// racyListing: a listing read this soon after its directory's mtime is not reused, because a file
+// created in the same timestamp tick (1s or 2s on some filesystems) leaves the mtime unchanged.
+const racyListing = 2 * time.Second
+
+func newScanner(root string) *scanner {
+	return &scanner{root: root, dirs: map[string]dirListing{}}
+}
+
+// scan returns the same map a filepath.WalkDir of root would: lexical depth-first order, symlinks
+// not followed, unreadable entries skipped.
+func (s *scanner) scan() map[string]session {
 	out := map[string]session{}
-	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".jsonl") {
-			return nil // skip unreadable/rotated entries, keep walking
+	seen := map[string]dirListing{}
+	var walk func(dir string)
+	walk = func(dir string) {
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return
 		}
-		info, ierr := d.Info()
-		if ierr != nil {
-			return nil
+		if !info.IsDir() {
+			if dir == s.root && strings.HasSuffix(dir, ".jsonl") {
+				out[strings.TrimSuffix(filepath.Base(dir), ".jsonl")] = session{dir, info.ModTime()}
+			}
+			return
 		}
-		out[strings.TrimSuffix(d.Name(), ".jsonl")] = session{p, info.ModTime()}
-		return nil
-	})
+		l, ok := s.dirs[dir]
+		if !ok || !l.mtime.Equal(info.ModTime()) || l.readAt.Sub(l.mtime) < racyListing {
+			des, err := os.ReadDir(dir)
+			l = dirListing{mtime: info.ModTime(), readAt: time.Now()}
+			if err != nil {
+				l.readAt = time.Time{} // partial listing: walk what was read, re-read next scan
+			}
+			for _, d := range des {
+				if d.IsDir() || strings.HasSuffix(d.Name(), ".jsonl") {
+					l.ents = append(l.ents, listEntry{d.Name(), d.IsDir()})
+				}
+			}
+		}
+		seen[dir] = l
+		for _, e := range l.ents {
+			p := filepath.Join(dir, e.name)
+			if e.isDir {
+				walk(p)
+				continue
+			}
+			fi, err := os.Lstat(p)
+			if err != nil || fi.IsDir() {
+				continue
+			}
+			out[strings.TrimSuffix(e.name, ".jsonl")] = session{p, fi.ModTime()}
+		}
+	}
+	walk(s.root)
+	s.dirs = seen
 	return out
 }
 
@@ -248,6 +311,27 @@ func due(now time.Time, all map[string]session, sent, lastSent map[string]time.T
 		out = append(out, sid)
 	}
 	return out
+}
+
+// refuse records the size of a transcript the server answered with a 413.
+func refuse(refused map[string]int64, sid, path string) {
+	if fi, err := os.Stat(path); err == nil {
+		refused[sid] = fi.Size()
+	}
+}
+
+// stillOversize reports whether a 413'd transcript is still at least the size that was refused.
+// Transcripts only grow, so re-sending one that is no smaller can only earn another 413.
+func stillOversize(refused map[string]int64, sid, path string) bool {
+	n, ok := refused[sid]
+	if !ok {
+		return false
+	}
+	if fi, err := os.Stat(path); err == nil && fi.Size() >= n {
+		return true
+	}
+	delete(refused, sid)
+	return false
 }
 
 // backfillQueue: the one-time upload list — every session already on disk that hasn't been
@@ -565,11 +649,13 @@ var tlsFailed bool
 // counted as sent — the content won't change until the file grows again (mirrors etl.py).
 // `down` says the SERVER is the reason (vs this one file being unreadable): it trips the
 // watcher's backoff, which pauses the whole pipeline. A local read error must not.
-func send(server, sid, path string) (ok, down bool) {
+// `tooLarge` is a 413: this transcript is over the body limit and will be refused again until it
+// shrinks, so it is not sent (ok=false) and not the server's fault (down=false).
+func send(server, sid, path string) (ok, down, tooLarge bool) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		log.Printf("read %s FAILED: %v (retry next scan)", sid, err)
-		return false, false
+		return false, false, false
 	}
 	owner := ownerID
 	if watchRoot != "" {
@@ -589,7 +675,7 @@ func send(server, sid, path string) (ok, down bool) {
 	req, err := http.NewRequest("POST", server+"/api/ingest", bytes.NewReader(body))
 	if err != nil {
 		log.Printf("send %s FAILED: %v", sid, err)
-		return false, false
+		return false, false, false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	addAuthHeaders(req)
@@ -599,10 +685,10 @@ func send(server, sid, path string) (ok, down bool) {
 			tlsFailed = true
 			markTLSBroken(certAdvice(err))
 			log.Printf("send %s FAILED: %s", sid, certAdvice(err))
-			return false, true
+			return false, true, false
 		}
 		log.Printf("send %s FAILED: %v — server down? will retry", sid, err)
-		return false, true
+		return false, true, false
 	}
 	defer resp.Body.Close()
 	// A 401 is the one non-2xx that will NEVER fix itself by retrying, and since tokens now expire
@@ -617,14 +703,19 @@ func send(server, sid, path string) (ok, down bool) {
 		// `send` runs detached (shipDetach) — this log line reaches ~/.csa/ship.log, not the user.
 		// Mark it so the ambient hook (synchronous, on the very next prompt) can actually tell them.
 		markAuthBroken()
-		return false, true
+		return false, true, false
+	}
+	if resp.StatusCode == http.StatusRequestEntityTooLarge {
+		log.Printf("send %s REJECTED: HTTP 413, %.1f MB request is over the server body limit (not retrying while the transcript is this large)",
+			sid, float64(len(body))/(1<<20))
+		return false, false, true
 	}
 	// Spec (etl.py/urlopen): any other non-2xx is a transport failure — retry. A proxy 502 or a
 	// misconfigured-path 404 can carry a JSON body that would otherwise decode as ok=false
 	// and silently drop the session forever.
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		log.Printf("send %s FAILED: HTTP %s (will retry)", sid, resp.Status)
-		return false, true
+		return false, true, false
 	}
 	clearAuthBroken() // any 2xx here proves the credential works, independent of application-level r.OK below
 	clearTLSBroken()
@@ -636,7 +727,7 @@ func send(server, sid, path string) (ok, down bool) {
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
 		log.Printf("send %s: unreadable reply: %v (will retry)", sid, err)
-		return false, true
+		return false, true, false
 	}
 	if r.OK {
 		if owner != ownerID { // a sidecar override is worth seeing in the log
@@ -647,7 +738,7 @@ func send(server, sid, path string) (ok, down bool) {
 	} else {
 		log.Printf("sent %s ok=false error=%q (server rejected; not retrying until file changes)", sid, r.Error)
 	}
-	return true, false
+	return true, false, false
 }
 
 func env(k, def string) string {
@@ -1139,7 +1230,8 @@ func runWatcher() {
 	// appear or grow after the client starts are sent. With backfill on, the pre-existing
 	// sessions instead go on a one-time queue, drained a few per scan below. ONE walk feeds
 	// both, so no session can slip between the seed and the queue.
-	initial := entries(root)
+	scan := newScanner(root)
+	initial := scan.scan()
 	sent := map[string]time.Time{}
 	for sid, s := range initial {
 		sent[sid] = s.mtime
@@ -1161,12 +1253,13 @@ func runWatcher() {
 	var retryAt time.Time
 
 	ignoredLogged := map[string]bool{} // "ignoring ..." logs once per session, not per scan
+	refused := map[string]int64{}      // session -> transcript size the server refused with a 413
 	for {
 		if time.Now().Before(retryAt) {
 			time.Sleep(interval)
 			continue
 		}
-		all := entries(root)
+		all := scan.scan()
 		// Client-side filtering: drop excluded sessions BEFORE anything reads their content.
 		// ~/.csa/ignore is a blocklist; ~/.csa/only is an allowlist (when non-empty, index ONLY
 		// matching folders). Both reload every tick, so edits apply without a restart. Advancing
@@ -1194,7 +1287,16 @@ func runWatcher() {
 			if stalled {
 				continue // just counting what's waiting, for the one log line below
 			}
-			ok, down := send(server, sid, all[sid].path)
+			if stillOversize(refused, sid, all[sid].path) {
+				sent[sid] = all[sid].mtime
+				queued--
+				continue
+			}
+			ok, down, tooLarge := send(server, sid, all[sid].path)
+			if tooLarge {
+				refuse(refused, sid, all[sid].path)
+				sent[sid] = all[sid].mtime
+			}
 			if ok {
 				sent[sid] = all[sid].mtime
 				lastSent[sid] = time.Now()
@@ -1208,6 +1310,7 @@ func runWatcher() {
 		// transport failure stops the drain until the next tick (server down — no point
 		// burning the rest of the chunk); success is recorded in the ledger so restarts
 		// resume where this left off.
+	drain:
 		for n := 0; n < backfillChunk && len(backlog) > 0 && !stalled; n++ {
 			sid := backlog[0]
 			s, ok := all[sid]
@@ -1220,14 +1323,19 @@ func runWatcher() {
 				break
 			}
 			if v == drainSend {
-				ok, down := send(server, sid, s.path)
+				ok, down, tooLarge := send(server, sid, s.path)
 				stalled = down
-				if !ok {
-					break
+				switch {
+				case tooLarge:
+					refuse(refused, sid, s.path)
+					sent[sid] = s.mtime
+				case !ok:
+					break drain
+				default:
+					sent[sid] = s.mtime
+					lastSent[sid] = time.Now()
+					failures = 0
 				}
-				sent[sid] = s.mtime
-				lastSent[sid] = time.Now()
-				failures = 0
 			}
 			markBackfilled(backfilledPath(), sid)
 			backlog = backlog[1:]
