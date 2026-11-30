@@ -22,7 +22,7 @@ command exists to set up, scope, inspect or undo that. User docs: [README.md](RE
 - **The ingest contract:** `POST <server>/api/ingest` with `{session_id, content, owner,
   redaction_mode}`; `session_id` is the transcript's basename without `.jsonl`. The client branches
   only on HTTP status and `ok`: non-2xx retries, `{ok:false}` is logged and not retried until the
-  file grows.
+  file grows, and a 413 is not retried by the watcher while the transcript is at least the refused size.
 - **A hook never makes the user wait on the server.** `ship` and `ship --sweep` re-exec into a
   detached child (`shipDetach`) and return in milliseconds. Only `hook` (recall) waits, inside its
   3s budget.

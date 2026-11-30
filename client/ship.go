@@ -225,7 +225,7 @@ func shipOne(server, sid, path string) bool {
 	if shipped() { // re-check under the claim: the ship we raced may have finished between the two
 		return false
 	}
-	if ok, _ := send(server, sid, path); !ok {
+	if ok, _, _ := send(server, sid, path); !ok {
 		return false // send() already logged the failure; exit 0 — best-effort shipping
 	}
 	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err == nil {
