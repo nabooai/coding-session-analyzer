@@ -21,6 +21,9 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    # v0.2: this repo's run counter restarted at 1, and v0.1.<run> sorted below the private repo's v0.1.32.
+    env:
+      VERSION: v0.2.${{ github.run_number }}
     defaults:
       run:
         working-directory: client
@@ -45,8 +48,6 @@ jobs:
               -o "dist/csa-client-$os-$arch$ext" .
           done
           (cd dist && sha256sum csa-client-* > checksums.txt)
-        env:
-          VERSION: v0.1.${{ github.run_number }}
 
       # Signed, verifiable build provenance for every artifact (runs on dry-run too).
       # subject-path is repo-root-relative — `uses:` steps ignore the `client` working-directory.
@@ -66,7 +67,6 @@ jobs:
       # releases are public (or the tap can auth), manual copy is the honest, working path.
       - name: Homebrew formula stanza (job summary; manual tap handoff)
         env:
-          VERSION: v0.1.${{ github.run_number }}
           REPO: ${{ github.repository }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
@@ -128,7 +128,6 @@ jobs:
         if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: v0.1.${{ github.run_number }}
         run: |
           gh release create "$VERSION" dist/* \
             --title "$VERSION" \
