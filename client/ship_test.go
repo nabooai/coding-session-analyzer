@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -121,6 +122,66 @@ func TestRunShip(t *testing.T) {
 	runShip(hookInput())
 	if nposts() != 2 {
 		t.Fatalf("ignored project shipped anyway: %d POST(s)", nposts())
+	}
+}
+
+// TestRunShipShipsTheSessionsSubagents: SessionEnd ships the ending session's subagent transcripts
+// (including workflow subagents) with it, once, and leaves other sessions' subagents to the sweep.
+func TestRunShipShipsTheSessionsSubagents(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	defer func() { ownerID, cfID, cfSecret, authToken, watchRoot, redactMode = "", "", "", "", "", "" }()
+
+	var mu sync.Mutex
+	var sent []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		sent = append(sent, body["session_id"])
+		mu.Unlock()
+		fmt.Fprint(w, `{"ok":true}`)
+	}))
+	defer srv.Close()
+
+	proj := filepath.Join(home, ".claude", "projects", "-Users-test-Git-demo-repo")
+	line := `{"message":{"role":"user","content":"hi"}}` + "\n"
+	for _, f := range []string{
+		"sess-a.jsonl",
+		"sess-a/subagents/agent-a1.jsonl",
+		"sess-a/subagents/workflows/wf1/agent-a2.jsonl",
+		"sess-b/subagents/agent-b1.jsonl",
+	} {
+		path := filepath.Join(proj, f)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(line), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := &config{Server: srv.URL, Identity: "test@example.com", Consent: &consentRecord{
+		PolicyVersion: requiredPolicyVersion, AcceptedAt: time.Now().Format(time.RFC3339),
+		Method: "flag:--yes", IdentityAtConsent: "test@example.com"}}
+	if err := saveConfig(configPath(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	end := func() {
+		runShip(strings.NewReader(`{"session_id":"sess-a","transcript_path":` +
+			string(mustJSON(t, filepath.Join(proj, "sess-a.jsonl"))) + `}`))
+	}
+
+	end()
+	mu.Lock()
+	got := slices.Clone(sent)
+	mu.Unlock()
+	slices.Sort(got)
+	if want := []string{"agent-a1", "agent-a2", "sess-a"}; !slices.Equal(got, want) {
+		t.Fatalf("SessionEnd shipped %v, want %v", got, want)
+	}
+	end()
+	if len(sent) != 3 {
+		t.Fatalf("a second SessionEnd re-shipped unchanged subagents: %v", sent)
 	}
 }
 
