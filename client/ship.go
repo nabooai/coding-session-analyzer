@@ -253,6 +253,13 @@ func runShip(stdin io.Reader) {
 		return // paused on retention; the SessionStart sweep is what re-checks and can un-pause
 	}
 	shipOne(server, in.SessionID, in.TranscriptPath)
+	// The session's subagent transcripts (<session>/subagents/[workflows/<wf>/]agent-*.jsonl) end with
+	// it. Left to the sweep they queue behind sweepChunk, which a subagent-heavy day outruns.
+	for sid, s := range entries(filepath.Join(strings.TrimSuffix(in.TranscriptPath, ".jsonl"), "subagents")) {
+		if !shipOne(server, sid, s.path) && !sessionAlreadyShipped(sid, s) {
+			return // excluded with its parent, or the server refused: the sweep retries the rest
+		}
+	}
 }
 
 // retentionPaused reports (and logs) whether this machine must hold off because the server keeps
