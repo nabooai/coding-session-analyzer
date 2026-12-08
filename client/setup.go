@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -249,6 +250,21 @@ For an automated/non-interactive setup, pass --yes:
 		mode = creds.Policy.RedactionMin
 	}
 	fmt.Printf("%s Authorized as %s\n", okMark(), bold(identity))
+
+	live := claudeEmail()
+	claudeAccounts := claudeAccountsAfterSetup(prev, identity, live, func() bool {
+		fmt.Printf("\nClaude Code here is logged in as %s, not %s.\n", bold(live), bold(identity))
+		if *yesF {
+			fmt.Println("Its sessions will not ship. --yes does not answer this: run setup in a terminal to confirm the account is yours.")
+			return false
+		}
+		fmt.Printf(`If it is your account too, its sessions ship as %s. Type "yes" to confirm (anything else keeps them here): `, identity)
+		if ans, _ := readLineEOF(); ans == "yes" {
+			return true
+		}
+		fmt.Printf("Sessions from %s will not ship.\n", live)
+		return false
+	})
 	fmt.Printf("%s Fetched org policy %s\n", okMark(), dim("(redaction floor: "+mode+")"))
 
 	// ---- COMMIT POINT — the first and only write ----------------------------------------------
@@ -265,6 +281,7 @@ For an automated/non-interactive setup, pass --yes:
 			ArchiveDaysAtConsent: daysOrNone(archiveDays), // what the notice above actually said
 		},
 		ServerArchiveDays: daysOrNone(creds.Policy.ArchiveDays), // the workspace's own, from the claim
+		ClaudeAccounts:    claudeAccounts,
 	}
 	if prev != nil {
 		cfg.CFID, cfg.CFSecret, cfg.Delegated = prev.CFID, prev.CFSecret, prev.Delegated
@@ -292,6 +309,19 @@ For an automated/non-interactive setup, pass --yes:
 	fmt.Printf("\n%s All set — csa-client is connected to %s.\n", okMark(), cyan(server))
 	fmt.Printf("  %s\n", dim("Scope what gets indexed:  csa-client only pick"))
 	fmt.Printf("  %s\n", dim("Undo everything:          csa-client uninstall"))
+}
+
+// claudeAccountsAfterSetup: the confirmed Claude logins a re-run keeps (only while the identity is
+// unchanged), plus the live login when it is a different email and confirm says it is this person's.
+func claudeAccountsAfterSetup(prev *config, identity, live string, confirm func() bool) []string {
+	var accounts []string
+	if prev != nil && prev.Identity == identity {
+		accounts = slices.Clone(prev.ClaudeAccounts)
+	}
+	if strings.Contains(live, "@") && live != identity && !slices.Contains(accounts, live) && confirm() {
+		accounts = append(accounts, live)
+	}
+	return accounts
 }
 
 // sweepFloor is the sweep_from a consent writes: "" when history ships, else the instant

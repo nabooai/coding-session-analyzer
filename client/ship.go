@@ -162,8 +162,8 @@ func shipGate() string {
 	if err != nil || !cfg.consentOK() {
 		return "" // no current consent on record — same trust boundary as runWatcher, but silent
 	}
-	if live := claudeEmail(); identityDrift(cfg.Identity, live) {
-		log.Printf("ship: identity changed (%s at consent, %s now). Not shipping until you re-run 'csa-client setup'.", cfg.Identity, live)
+	if live := claudeEmail(); cfg.identityDrift(live) {
+		log.Printf("ship: identity changed (%s at consent, %s now). Not shipping until you run 'csa-client setup' while logged in as %s, if it is yours.", cfg.Identity, live, live)
 		return ""
 	}
 	// NOTE: the retention gate is deliberately NOT here. It lives at the two call sites, because

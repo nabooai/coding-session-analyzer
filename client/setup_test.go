@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -431,5 +432,35 @@ func TestInstallAutostartRefusesWhenShipHookWired(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, "Library", "LaunchAgents", launchdLabel+".plist")); !os.IsNotExist(err) {
 		t.Fatalf("refused install still wrote a plist: %v", err)
+	}
+}
+
+func TestClaudeAccountsAfterSetup(t *testing.T) {
+	yes := func() bool { return true }
+	no := func() bool { return false }
+	asked := func(t *testing.T) func() bool {
+		return func() bool { t.Fatal("must not ask"); return false }
+	}
+	prev := &config{Identity: "a@x.com", ClaudeAccounts: []string{"a.home@gmail.com"}}
+
+	if got := claudeAccountsAfterSetup(nil, "a@x.com", "a.home@gmail.com", yes); !slices.Equal(got, []string{"a.home@gmail.com"}) {
+		t.Fatalf("a confirmed different login is recorded: %v", got)
+	}
+	if got := claudeAccountsAfterSetup(nil, "a@x.com", "a.home@gmail.com", no); got != nil {
+		t.Fatalf("a declined login is not recorded: %v", got)
+	}
+	for _, live := range []string{"a@x.com", "", "mara", "a.home@gmail.com"} {
+		if got := claudeAccountsAfterSetup(prev, "a@x.com", live, asked(t)); !slices.Equal(got, prev.ClaudeAccounts) {
+			t.Fatalf("live %q: a re-run keeps the confirmed logins without asking: %v", live, got)
+		}
+	}
+	if got := claudeAccountsAfterSetup(prev, "a@x.com", "a.work2@gmail.com", yes); !slices.Equal(got, []string{"a.home@gmail.com", "a.work2@gmail.com"}) {
+		t.Fatalf("a second confirmed login is added: %v", got)
+	}
+	if !slices.Equal(prev.ClaudeAccounts, []string{"a.home@gmail.com"}) {
+		t.Fatalf("the previous config is not mutated: %v", prev.ClaudeAccounts)
+	}
+	if got := claudeAccountsAfterSetup(prev, "b@x.com", "a.home@gmail.com", no); got != nil {
+		t.Fatalf("a different identity does not inherit the previous person's logins: %v", got)
 	}
 }
