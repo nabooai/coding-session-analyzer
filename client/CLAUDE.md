@@ -45,7 +45,7 @@ command exists to set up, scope, inspect or undo that. User docs: [README.md](RE
 
 `.github/workflows/release.yml` builds `csa-client-<os>-<arch>[.exe]` for darwin/linux amd64+arm64
 and windows/amd64 with `checksums.txt` on every push to `master` that touches `client/`, tagged
-`v0.1.<run>`. The server does not serve those: its image builds the same five binaries from its
+`v0.2.<run>` (this repo's run counter restarted, so v0.1.<run> sorted below the private repo's v0.1.32). The server does not serve those: its image builds the same five binaries from its
 own commit (`../server/Dockerfile`, stamped with the image's version) and serves them at
 `/latest/`, which is where `install` and `update` fetch from. After a release, copy the version and the four sha256 lines from
 `checksums.txt` into `../Formula/csa-client.rb` (the job summary prints the stanza).
