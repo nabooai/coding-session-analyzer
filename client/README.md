@@ -165,7 +165,7 @@ Run `csa-client doctor` first. It checks everything below in one pass and names 
 | sessions never arrive | `doctor` lists the hooks. All three must be wired; `setup` wires them. Check `~/.csa/ship.log`. |
 | some projects ship, others do not | an `only` pattern that matches nothing, or an `ignore` that matches too much. `csa-client only` shows both. |
 | `ship: paused` in `~/.csa/ship.log` | the workspace now keeps transcripts longer than you agreed to. `csa-client setup` shows the new terms. |
-| `identity changed` | Claude Code is logged in as a different email than the one that consented. `csa-client setup`. |
+| `identity changed` | Claude Code is logged in as a different email than the one that consented. If that login is yours too, run `csa-client setup` while logged in as it and confirm it: its sessions then ship as you. |
 | exit code 78 | no current consent on record. `csa-client setup`. |
 | `csa-client: command not found` | add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile. |
 

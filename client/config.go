@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -67,6 +68,9 @@ type config struct {
 	// Shipping is "plugin" or "plugin-manual" when the Claude Code plugin owns this config, and absent
 	// when this client does. Each client ships only its own, so neither can resume on the other's consent.
 	Shipping string `json:"shipping,omitempty"`
+	// ClaudeAccounts are other Claude Code logins this person confirmed at setup as their own; their
+	// sessions ship as Identity. Kept only while Identity stays the same.
+	ClaudeAccounts []string `json:"claude_accounts,omitempty"`
 }
 
 // redactionMode is the effective redaction mode: the configured one, or "secrets" when unset.
@@ -178,9 +182,10 @@ func (c *config) consentOK() bool {
 	return c != nil && c.Consent != nil && c.Consent.PolicyVersion >= requiredPolicyVersion && c.Shipping == ""
 }
 
-// identityDrift: true when the configured identity and the live Claude account email are
-// BOTH real emails and disagree — the machine changed accounts; consent doesn't transfer.
-// An OS-username fallback identity (no "@") never counts as drift (warn-and-continue case).
-func identityDrift(configured, live string) bool {
-	return strings.Contains(configured, "@") && strings.Contains(live, "@") && configured != live
+// identityDrift: true when the live Claude account is a real email that is neither the consenting
+// identity nor one of the ClaudeAccounts that person confirmed. Consent doesn't transfer to a
+// stranger's login. An OS-username fallback identity (no "@") never counts as drift.
+func (c *config) identityDrift(live string) bool {
+	return strings.Contains(c.Identity, "@") && strings.Contains(live, "@") && c.Identity != live &&
+		!slices.Contains(c.ClaudeAccounts, live)
 }

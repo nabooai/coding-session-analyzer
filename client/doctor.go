@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -191,8 +192,10 @@ func doctorConfigSection(cfg *config, cfgErr error) doctorSection {
 	switch {
 	case live == "":
 		sec.results = append(sec.results, dInfof("Claude Code isn't logged in with an email — can't check identity drift"))
-	case identityDrift(cfg.Identity, live):
-		sec.results = append(sec.results, dFailf("identity drift: consented as %s, Claude Code is now logged in as %s — re-run `csa-client setup`", cfg.Identity, live))
+	case cfg.identityDrift(live):
+		sec.results = append(sec.results, dFailf("identity drift: consented as %s, Claude Code is now logged in as %s. If it is yours, run `csa-client setup` while logged in as it", cfg.Identity, live))
+	case slices.Contains(cfg.ClaudeAccounts, live):
+		sec.results = append(sec.results, dOKf("Claude Code is logged in as %s, which you confirmed as yours (ships as %s)", live, cfg.Identity))
 	default:
 		sec.results = append(sec.results, dOKf("Claude Code identity matches consent (%s)", live))
 	}

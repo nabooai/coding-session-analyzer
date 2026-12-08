@@ -1196,10 +1196,10 @@ func runWatcher() {
 	}
 	// Identity drift: consent was given by a person, not a machine. If the logged-in Claude
 	// account is now a different email, stop shipping until that person re-consents.
-	if live := claudeEmail(); identityDrift(cfg.Identity, live) {
-		gateExit(fmt.Sprintf("Identity changed (%s at consent, %s now) — re-run %s.",
-			cfg.Identity, live, cyan(selfInvocation()+" init")),
-			fmt.Sprintf("identity changed (%s at consent, %s now) — re-run 'csa-client init'", cfg.Identity, live))
+	if live := claudeEmail(); cfg.identityDrift(live) {
+		gateExit(fmt.Sprintf("Claude Code is logged in as %s, not %s. If that account is yours too, run %s while logged in as it.",
+			live, cfg.Identity, cyan(selfInvocation()+" setup")),
+			fmt.Sprintf("identity changed (%s at consent, %s now). Run 'csa-client setup' while logged in as %s if it is yours", cfg.Identity, live, live))
 	}
 	if !strings.Contains(cfg.Identity, "@") {
 		log.Printf("warning: identity %q is an OS-username fallback, not an email — attribution will be weak", cfg.Identity)
