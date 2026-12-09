@@ -81,6 +81,9 @@ code. The [change checklist](docs/development/checklist.md) is what a change owe
 - The PR body says what changed, why, and how you verified it. A visible UI change includes
   screenshots in light and dark themes and at 390px wide.
 - Keep the diff to what the change needs; send unrelated cleanups separately.
+- `ci-gate` is the check a maintainer reads before squash-merging. What it covers, and which
+  changes still need a careful review, is in
+  [docs/development/pr-factory.md](docs/development/pr-factory.md).
 
 ## Working with Claude Code
 

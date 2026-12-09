@@ -30,7 +30,7 @@ export const META = {
 
 export const HERO = {
   name: "CSA",
-  line: { text: "Turn your team's Harness sessions into shared, usable knowledge.",
+  line: { text: "Turn your team's AI coding sessions into shared, usable knowledge.",
           source: "/api/ingest client/main.go; server/analyzer/harness.py; /api/facts server/apiserver.py; client/hook.go UserPromptSubmit" },
   // The strip of harness marks above the graph. `mono` marks are one colour and invert in dark mode.
   // `next` marks render greyed with the `nextLabel`: harness.py parses claude-code and pi today, the
