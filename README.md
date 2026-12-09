@@ -1,101 +1,122 @@
-# CSA · Coding Session Analyzer
+<p align="center">
+  <img src="server/ui/public/favicon.svg" alt="CSA" width="56">
+</p>
 
-Turn your team's AI coding sessions into shared, usable knowledge.
+<h1 align="center">CSA · Coding Session Analyzer</h1>
 
-## Why CSA?
+<p align="center"><b>Team memory for Claude Code.</b><br>
+Your team's finished coding sessions become searchable, evidence-backed facts, recalled into the next session.</p>
 
-“Why did you choose Postgres instead of SQLite?” “Ask my session.”
+<p align="center">
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
+  <a href="https://github.com/nabooai/coding-session-analyzer/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/nabooai/coding-session-analyzer"></a>
+  <a href="docs-site/index.md"><img alt="Docs" src="https://img.shields.io/badge/docs-read-informational"></a>
+  <a href="#self-hosted-and-private"><img alt="Self-hosted" src="https://img.shields.io/badge/self--hosted-yes-success"></a>
+</p>
 
-What is the most important skill we should create from our repeated work? Use CSA and find out.
+<p align="center">
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="docs-site/index.md">Docs</a> ·
+  <a href="docs/architecture.md">Architecture</a> ·
+  <a href="SECURITY.md">Security</a> ·
+  <a href="https://github.com/nabooai/coding-session-analyzer/issues">Issues</a>
+</p>
 
-Why give teammates access to every session? Choose exactly which projects and sessions become shared knowledge.
+<p align="center">
+  <img src="docs/assets/readme/discover.png" alt="CSA search: a query for &quot;rate limit&quot; returns decisions from teammates' sessions, each with its quote, author and project (synthetic data)" width="760">
+</p>
 
-![CSA search results built from synthetic session data](docs/assets/readme/discover.png)
+## Why
 
-More synthetic UI examples:
+The best engineering decisions on your team are made inside AI coding sessions, and they vanish when the
+session ends. Next week someone asks "why did we pick this?", a teammate's agent re-debugs a gotcha that was
+already solved, and the answer is buried in a transcript nobody will open. CSA keeps what each session
+learned, shows the quote that proves it, and puts it in front of the next person.
 
-![CSA search view](docs/assets/readme/hero-light.png)
-![CSA search view in dark mode](docs/assets/readme/hero-dark.png)
-![CSA mobile search view](docs/assets/readme/search-mobile.png)
-![CSA observation view](docs/assets/readme/observe.png)
-![CSA improvement view](docs/assets/readme/improve.png)
+## What you get
 
-## Requirements
+- **Searchable team knowledge.** An LLM reads each finished session and keeps typed facts (decision, gotcha,
+  constraint, todo, preference), each with the quote that proves it, who shipped it, the project and the date.
+  Search matches exact identifiers, paths and errors (SQLite FTS5 / BM25).
+- **Recall in the next session.** A prompt hook adds matching facts to a teammate's Claude Code prompt, with no
+  model call. The hook is deliberately strict, so a miss is normal; the MCP tools `ask`, `fact` and `flag`
+  search more widely on request.
+- **You choose what is shared.** Nothing ships until you consent. Pick projects with `/csa:scope`, preview the
+  exact payload with `/csa:preview`, delete a session and everything mined from it with `/csa:forget`. Only
+  sessions started after consent ship; history is never uploaded unless you send it.
 
-- Docker Engine 24 or later with Docker Compose v2.20 or later
-- Claude Code, Python 3.9 or later, and macOS or Linux for the plugin
-- An Anthropic or OpenAI API key when you are ready to extract sessions
+## Quickstart
 
-The installer supports Anthropic and OpenAI directly. Settings also supports Anthropic, OpenAI, Azure OpenAI, and
-OpenAI-compatible endpoints. Bedrock and Vertex require the image target documented in
-[the model guide](docs/quickstart.md#which-models-need-claude-code).
+Needs Docker (Engine 24+, Compose v2.20+), macOS or Linux, Claude Code, Python 3.9+, and an Anthropic or OpenAI
+API key when you want extraction to run.
 
-## Start the server
-
-Run the guided, idempotent installer:
+**1. Start the server.** The guided installer asks for a workspace name, admin email, URL and model, then starts
+CSA and prints a sign-in link. It is safe to rerun.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/nabooai/coding-session-analyzer/master/install.sh | sh
 ```
 
-It checks Docker, asks for the workspace, administrator, URL and model path, writes private configuration,
-starts CSA, waits for health, and prints the sign-in URL. To inspect the script first—or see exact expected
-output, consent stops, and recovery steps—follow [INSTALL.md](INSTALL.md).
+**2. Connect Claude Code.** Run the three commands the installer prints (the plugin installs disabled, so you can
+read it first), then in Claude Code run `/csa:connect http://localhost:8766` and click **Authorize**.
 
-## Connect Claude Code
-
-Run the exact connection command printed by the server installer. It installs the readable plugin disabled;
-inspect it, enable it, then follow `/csa:connect`. Read the browser consent page, verify the two-word code,
-and click **Authorize**. Only sessions started after consent ship automatically. Past sessions are not
-uploaded unless you explicitly send one.
-
-## Install using Claude Code
-
-```text
-Install CSA by following
-https://github.com/nabooai/coding-session-analyzer/blob/master/INSTALL.md.
-
-Use the “server + Claude Code plugin” path. Explain each command before running it.
-Ask before using my model credentials, uploading existing sessions, changing project-sharing scope,
-or enabling automatic sharing.
+```sh
+claude plugin marketplace add nabooai/coding-session-analyzer#plugin-v0.2.0 --sparse .claude-plugin csa-plugin
+claude plugin install csa@csa
+claude plugin enable csa@csa
 ```
 
-`nabooai` is the single pending owner placeholder. Replace it after the repository transfer.
+**3. See it work.** Finish a session that contains a concrete decision, open `http://localhost:8766` and search for
+an exact word from it.
+
+Rather have Claude do it? Paste this into Claude Code:
+
+```text
+Install CSA by following https://github.com/nabooai/coding-session-analyzer/blob/master/INSTALL.md.
+Use the "server + Claude Code plugin" path. Explain each command before running it. Ask before using my
+model credentials, uploading existing sessions, changing project-sharing scope, or enabling automatic sharing.
+```
+
+No registry access, or you want Bedrock/Vertex? See [the quickstart](docs/quickstart.md) to build the image from
+source, [Kubernetes](docs/public-release/install-kubernetes.md), or [the offline bundle](docs/public-release/bundle.md).
 
 ## How it works
 
 ```text
-Claude Code session hooks
-  → local consent, project scope, and secret redaction
-  → authenticated ingestion and durable queue
-  → JSONL/session normalization
-  → small-model extraction of typed facts, entities, relationships, and evidence
-  → SQLite corpus, entity/temporal graph tables, and FTS5 index
-  → lexical/BM25 retrieval, filters, deterministic reranking, and graph context
-  → web search and MCP recall
-  → background extraction, judging, deduplication/compaction, and retention workers
+ Claude Code ──hooks──▶ client / plugin ──────────▶ your CSA server (one container, three processes)
+ (SessionEnd,           consent · project scope      api   auth · ingest · recall · web UI
+  UserPromptSubmit)     secret redaction             etl   LLM extracts facts + quotes → SQLite (FTS5)
+        ▲                                            mcp   ask · fact · flag
+        └──── matching facts added to your next prompt ◀──┘
 ```
 
-Lexical search matches exact technical terms, identifiers, paths, and errors with BM25, then ranks
-results using provenance, recency, and fact-type signals. The configured main model handles richer
-questions; the configured small model handles extraction and routing work.
+The laptop holds no model, key or database. Details: [architecture](docs/architecture.md).
 
-## What leaves your machine
+## Self-hosted and private
 
-In automatic mode, locally redacted prompts go to your CSA server for recall, and locally redacted
-finished sessions go there for extraction. The server sends redacted content to the model provider you
-configure. In manual mode, nothing leaves until you run `/csa:send-session`. Project scope can exclude
-folders. The plugin sends no telemetry. See [Security](SECURITY.md) and [redaction](docs/redaction.md).
+- You run the server. Laptops talk only to it; it talks only to the model provider you configure
+  (Anthropic, OpenAI, Azure OpenAI, an OpenAI-compatible endpoint, or Bedrock/Vertex on a self-built image) and
+  your identity provider. Every outbound connection is listed in [egress](docs/public-release/egress.md).
+- Transcripts are redacted on the laptop and again on the server. The default mode strips keys and tokens only.
+  Redaction is pattern matching, not a guarantee: read [redaction](docs/redaction.md) before rolling out to a team.
+- The plugin sends no telemetry. Members read the team's facts; transcripts are kept only if the workspace turns
+  retention on, and then only the owner and an admin can read them
+  ([data at rest](docs/public-release/data-at-rest.md)).
 
-## Verify your first search
+## Status
 
-Finish a new Claude Code session containing a concrete decision. Wait for the worker, open
-`http://localhost:8766`, and search for an exact identifier from that decision. You can also
-ask for it in a new connected Claude Code session through MCP recall.
+Early and moving. Claude Code is the supported source today; Codex, Cursor and GitHub Copilot are not supported
+yet. It is built for one team on one server: a single container with SQLite on one volume, no managed cloud.
+Sign-in works through OpenID Connect (Okta, Entra, Keycloak, Google Workspace) or invite links. Next up is
+better handling of facts that later turn out to be superseded
+([design notes](research/fact-core-v2.md)). Running a trial? Start with the [pilot guide](docs/pilot.md).
 
-## Development
+## Docs
 
-See the [public documentation](docs-site/index.md), [CONTRIBUTING.md](CONTRIBUTING.md), and
-[architecture](docs-site/architecture.md).
+[Quickstart](docs/quickstart.md) · [Install the server](docs/public-release/install-server.md) ·
+[Single sign-on](docs/sso.md) · [Administer workspaces](docs/public-release/org-admin.md) ·
+[Ask API](docs/ask-api.md) · [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
-Licensed under [Apache-2.0](LICENSE). Security reports follow [SECURITY.md](SECURITY.md).
+## License
+
+[Apache-2.0](LICENSE).
