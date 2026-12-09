@@ -37,7 +37,11 @@ doc's acceptance uses. The carve-out families, and why each stays raw:
                        all DDL/PRAGMA/introspection, the same family as sqlite_db's cold open.
   * tracer.py (15)   — a self-contained span writer that owns its own sqlite3 connection + DDL +
                        batched writer; never takes a caller connection. Layering-wise not a bridge site.
-  * search.py (6)    — `docs` MATCH / bm25 / snippet: the FTS5 virtual table, raw by design.
+  * search.py (9)    — `docs` MATCH / bm25 / snippet: the FTS5 virtual table, raw by design.
+                       6 -> 9: load_match_ranks drops, creates and fills temp `_bm25`. bm25() has to
+                       run in that statement. From SQLite 3.51 a subquery that selects it is flattened
+                       into the facts() GROUP BY and raises "unable to use function bm25 in the
+                       requested context".
                        Two of them are _code_home_rows: a hidden_context repo/path probe whose
                        LIKE/IN shape is built from a variable term count, then SELECT ... FROM
                        docs by doc_id — same FTS5 carve-out as the rest.
@@ -78,7 +82,7 @@ ALLOWED = {
     # fts5vocab twin, the only way to read the index tokenizer's stems.
     "analyzer/store.py": 51,
     "analyzer/tracer.py": 15,
-    "analyzer/search.py": 6,
+    "analyzer/search.py": 9,
     "analyzer/migrations.py": 3,
     "analyzer/orgs.py": 2,
     "analyzer/backup.py": 2,
