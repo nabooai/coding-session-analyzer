@@ -9,7 +9,6 @@ IMAGE=${1:?usage: server/quickstart-smoke.sh <image>}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 QUICK=$(mktemp -d)
 INSTALL=$(mktemp -d)
-ANSWERS=$(mktemp)
 
 cleanup() {
   status=$?
@@ -22,7 +21,11 @@ cleanup() {
     docker compose --project-directory "$INSTALL" --project-name csa-install \
       -f "$INSTALL/compose.yaml" down -v --remove-orphans
   fi
-  rm -rf "$QUICK" "$INSTALL" "$ANSWERS"
+  # migrate chowns ./data to uid 10001, which the runner cannot unlink.
+  rm -rf "$QUICK" "$INSTALL" 2>/dev/null || true
+  if [ -d "$QUICK" ] || [ -d "$INSTALL" ]; then
+    sudo -n rm -rf "$QUICK" "$INSTALL" || true
+  fi
   exit "$status"
 }
 trap cleanup EXIT
@@ -116,19 +119,14 @@ docker compose logs migrate > "$QUICK/migrate.log"
 grep -q "admin sign-in link" "$QUICK/migrate.log" || fail "migrate did not print an admin sign-in link"
 docker compose down -v --remove-orphans
 
-# install.sh has no --yes flag. CSA_INSTALL_INPUT is the non-interactive path its tests use.
+# install.sh has no --yes flag. Its tests feed CSA_INSTALL_INPUT=/dev/stdin.
+# A regular file reopens at the first line on every read, so the answers go through a pipe.
 unset COMPOSE_FILE
 export COMPOSE_PROJECT_NAME=csa-install
 export CSA_INSTALL_DIR="$INSTALL"
 export CSA_INSTALL_SOURCE_DIR="$ROOT/server"
-export CSA_INSTALL_INPUT="$ANSWERS"
-cat > "$ANSWERS" <<'EOF'
-Acme
-you@acme.com
-http://localhost:8766
-3
-EOF
-if ! sh "$ROOT/install.sh"; then
+export CSA_INSTALL_INPUT=/dev/stdin
+if ! printf '%s\n' Acme you@acme.com http://localhost:8766 3 | sh "$ROOT/install.sh"; then
   fail "install.sh failed"
 fi
 cd "$INSTALL"
