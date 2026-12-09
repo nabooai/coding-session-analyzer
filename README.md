@@ -8,6 +8,7 @@
 Your team's finished coding sessions become searchable, evidence-backed facts, recalled into the next session.</p>
 
 <p align="center">
+  <a href="https://github.com/nabooai/coding-session-analyzer/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/nabooai/coding-session-analyzer/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
   <a href="https://github.com/nabooai/coding-session-analyzer/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/nabooai/coding-session-analyzer"></a>
   <a href="docs-site/index.md"><img alt="Docs" src="https://img.shields.io/badge/docs-read-informational"></a>
@@ -18,7 +19,7 @@ Your team's finished coding sessions become searchable, evidence-backed facts, r
   <a href="#quickstart">Quickstart</a> ·
   <a href="docs-site/index.md">Docs</a> ·
   <a href="docs/architecture.md">Architecture</a> ·
-  <a href="SECURITY.md">Security</a> ·
+  <a href="https://github.com/nabooai/coding-session-analyzer/blob/master/SECURITY.md">Security</a> ·
   <a href="https://github.com/nabooai/coding-session-analyzer/issues">Issues</a>
 </p>
 
@@ -115,7 +116,7 @@ better handling of facts that later turn out to be superseded
 
 [Quickstart](docs/quickstart.md) · [Install the server](docs/public-release/install-server.md) ·
 [Single sign-on](docs/sso.md) · [Administer workspaces](docs/public-release/org-admin.md) ·
-[Ask API](docs/ask-api.md) · [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
+[Ask API](docs/ask-api.md) · [Contributing](CONTRIBUTING.md) · [Security policy](https://github.com/nabooai/coding-session-analyzer/blob/master/SECURITY.md)
 
 ## License
 
