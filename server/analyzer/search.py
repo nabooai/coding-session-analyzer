@@ -112,6 +112,21 @@ def _age_days(started_at):
         return 9999.0
 
 
+def load_match_ranks(con, match, kind="hidden_context"):
+    """Fill temp table `_bm25` with `(doc_id, bm25)` for one MATCH.
+
+    bm25() runs only in this statement. From SQLite 3.51 a subquery that selects it is
+    flattened into an outer GROUP BY, which raises "unable to use function bm25 in the
+    requested context". Callers join `_bm25` and aggregate the plain `rk` column.
+    """
+    con.execute("DROP TABLE IF EXISTS _bm25")
+    con.execute("CREATE TEMP TABLE _bm25 (doc_id TEXT PRIMARY KEY, rk REAL)")
+    con.execute(
+        "INSERT INTO _bm25 (doc_id, rk) "
+        "SELECT doc_id, bm25(docs) FROM docs WHERE docs MATCH ? AND kind = ?",
+        (match, kind))
+
+
 def fts_candidates(con, q, limit=60, since=None, until=None, include_invalid=False):
     """bm25 candidates for `q`, plus code-home ones. since/until is a hard [since, until) filter, an
     overlap test on a fact's [first_at, started_at] span. A fact with a closed validity window is left
