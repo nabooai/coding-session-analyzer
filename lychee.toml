@@ -1,0 +1,28 @@
+# Link check for tracked Markdown and docs-site/.
+# Remote URLs are still requested. These settings keep the job from depending on
+# loopback addresses, documentation placeholders, or a single rate-limit response.
+# Fenced and inline code are left to lychee's default (unchecked): sample commands
+# are not live pages. Markdown links and bare URLs are checked.
+
+no_progress = true
+hidden = true
+include_verbatim = false
+max_retries = 4
+retry_wait_time = 5
+timeout = 30
+max_concurrency = 8
+exclude_all_private = true
+accept = ["200..=299", "429"]
+
+exclude = [
+  # localhost and 127.0.0.1. exclude_all_private covers the IPs; the host is named here too.
+  '(?i)^https?://(localhost|127\.0\.0\.1)(:\d+)?(/.*)?$',
+  # example.com, example.org, example.net, and subdomains (csa.example.com, proxy.example.com).
+  '(?i)^https?://([a-z0-9-]+\.)*example\.(com|org|net)(:\d+)?(/.*)?$',
+  # Reserved .example TLD (csa.your-company.example).
+  '(?i)^https?://([a-z0-9-]+\.)+example(:\d+)?(/.*)?$',
+  # Placeholder hosts used in install docs.
+  '(?i)^https?://your-server(:\d+)?(/.*)?$',
+  '(?i)^https?://your-csa-server(:\d+)?(/.*)?$',
+  '(?i)^https?://your-company\.okta\.com(/.*)?$',
+]

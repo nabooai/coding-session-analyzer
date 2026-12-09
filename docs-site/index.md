@@ -21,3 +21,5 @@ secret formats locally, and does not backfill old sessions unless you explicitly
 
 [Install CSA](getting-started.md){ .md-button .md-button--primary }
 [Understand privacy](privacy.md){ .md-button }
+
+The published documentation is [nabooai.github.io/coding-session-analyzer](https://nabooai.github.io/coding-session-analyzer/).

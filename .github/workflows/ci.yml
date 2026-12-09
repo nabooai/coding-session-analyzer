@@ -1,7 +1,8 @@
 name: CI
 
 # The merge gate: every PR into master runs the unit suites, lint, UI build, Helm chart,
-# and hermetic E2E harnesses. server/e2e/README.md lists what each harness proves.
+# hermetic E2E harnesses, a from-source quickstart, link checks, and the docs build.
+# ci-gate is the status check to require. server/e2e/README.md lists what each harness proves.
 on:
   pull_request:
     branches: [master]
@@ -123,3 +124,97 @@ jobs:
         with:
           version: v3.18.4
       - run: bash server/helm/csa/ci/smoke.sh
+
+  # Build the slim image from this checkout (no registry pull) and run the documented quickstart.
+  quickstart-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build slim image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: server/Dockerfile
+          target: slim
+          load: true
+          provenance: false
+          sbom: false
+          tags: csa-server:local
+          build-args: CSA_VERSION=ci
+          cache-from: type=gha,scope=quickstart-slim
+          cache-to: type=gha,mode=max,scope=quickstart-slim
+      - name: Image smoke
+        run: bash server/image-smoke.sh csa-server:local ci slim
+      - name: Quickstart and installer
+        run: bash server/quickstart-smoke.sh csa-server:local
+
+  links:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Markdown links
+        uses: lycheeverse/lychee-action@v2
+        with:
+          fail: true
+          lycheeVersion: v0.24.2
+          output: ${{ runner.temp }}/lychee-out.md
+          args: >-
+            --config lychee.toml
+            --no-progress
+            --verbose
+            --hidden
+            '**/*.md'
+            docs-site
+
+  # Same strict build as docs.yml, on every pull request, so ci-gate can depend on it.
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install "mkdocs==1.6.1" "mkdocs-material==9.6.23"
+      - run: mkdocs build --strict
+
+  ci-gate:
+    name: ci-gate
+    if: always()
+    needs:
+      - server
+      - client
+      - ui
+      - e2e
+      - plugin
+      - e2e-onprem
+      - helm
+      - quickstart-smoke
+      - links
+      - docs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every job to be green
+        env:
+          NEEDS: ${{ toJson(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          needs = json.loads(os.environ["NEEDS"])
+          if not needs:
+              sys.exit("ci-gate: no jobs to check")
+          bad = []
+          for name in sorted(needs):
+              result = needs[name]["result"]
+              print(f"{name}: {result}")
+              if result not in ("success", "skipped"):
+                  bad.append(f"{name}={result}")
+          if bad:
+              sys.exit("ci-gate: " + ", ".join(bad))
+          PY
