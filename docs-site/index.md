@@ -21,6 +21,3 @@ secret formats locally, and does not backfill old sessions unless you explicitly
 
 [Install CSA](getting-started.md){ .md-button .md-button--primary }
 [Understand privacy](privacy.md){ .md-button }
-
-The documentation site is intended for `docs.csa.com`; DNS and the GitHub Pages custom-domain setting must
-be configured by the repository owner after the organization transfer.
