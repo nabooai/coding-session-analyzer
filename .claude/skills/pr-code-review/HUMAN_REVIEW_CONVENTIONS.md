@@ -33,7 +33,7 @@ not a replacement for repository instructions.
 
 ### PR #96 — move assertions into tests
 
-- **Comment:** https://github.com/nabooai/coding-session-analyzer/pull/96#discussion_r3918801601
+- **Comment:** PR #96 discussion `3918801601`
 - **Database ID:** `3918801601`
 - **Author:** the founder
 - **Date:** 2026-09-02
@@ -45,7 +45,7 @@ not a replacement for repository instructions.
 
 ### PR #96 — avoid fluffy CLI wrappers
 
-- **Comment:** https://github.com/nabooai/coding-session-analyzer/pull/96#discussion_r3918799204
+- **Comment:** PR #96 discussion `3918799204`
 - **Database ID:** `3918799204`
 - **Author:** the founder
 - **Date:** 2026-09-02
@@ -57,7 +57,7 @@ not a replacement for repository instructions.
 
 ### PR #96 — challenge one-off helpers
 
-- **Comment:** https://github.com/nabooai/coding-session-analyzer/pull/96#discussion_r3918805420
+- **Comment:** PR #96 discussion `3918805420`
 - **Database ID:** `3918805420`
 - **Author:** the founder
 - **Date:** 2026-09-02
@@ -69,7 +69,7 @@ not a replacement for repository instructions.
 
 ### PR #97 — no new environment variables
 
-- **Comment:** https://github.com/nabooai/coding-session-analyzer/pull/97#discussion_r3928396526
+- **Comment:** PR #97 discussion `3928396526`
 - **Database ID:** `3928396526`
 - **Author:** the founder
 - **Date:** 2026-09-03
@@ -81,7 +81,7 @@ not a replacement for repository instructions.
 
 ### PR #97 — no legacy aliases for config values
 
-- **Comment:** https://github.com/nabooai/coding-session-analyzer/pull/97#discussion_r3928398808
+- **Comment:** PR #97 discussion `3928398808`
 - **Database ID:** `3928398808`
 - **Author:** the founder
 - **Date:** 2026-09-03
@@ -93,7 +93,7 @@ not a replacement for repository instructions.
 
 ### PR #97 — no "removed mode" special cases
 
-- **Comment:** https://github.com/nabooai/coding-session-analyzer/pull/97#discussion_r3928399962
+- **Comment:** PR #97 discussion `3928399962`
 - **Database ID:** `3928399962`
 - **Author:** the founder
 - **Date:** 2026-09-03
@@ -105,7 +105,7 @@ not a replacement for repository instructions.
 
 ### PR #97 — no once-only deprecation warning state
 
-- **Comment:** https://github.com/nabooai/coding-session-analyzer/pull/97#discussion_r3928401172
+- **Comment:** PR #97 discussion `3928401172`
 - **Database ID:** `3928401172`
 - **Author:** the founder
 - **Date:** 2026-09-03
@@ -117,7 +117,7 @@ not a replacement for repository instructions.
 
 ### PR #97 — a function that is mostly environment reads
 
-- **Comment:** https://github.com/nabooai/coding-session-analyzer/pull/97#discussion_r3928407727
+- **Comment:** PR #97 discussion `3928407727`
 - **Database ID:** `3928407727`
 - **Author:** the founder
 - **Date:** 2026-09-03
@@ -129,7 +129,7 @@ not a replacement for repository instructions.
 
 ### PR #97 — do not over-explain a function in comments
 
-- **Comment:** https://github.com/nabooai/coding-session-analyzer/pull/97#discussion_r3928414705
+- **Comment:** PR #97 discussion `3928414705`
 - **Database ID:** `3928414705`
 - **Author:** the founder
 - **Date:** 2026-09-03
@@ -142,7 +142,7 @@ not a replacement for repository instructions.
 
 ### PR #97 — remove the compatibility window
 
-- **Comment:** https://github.com/nabooai/coding-session-analyzer/pull/97#discussion_r3928417306
+- **Comment:** PR #97 discussion `3928417306`
 - **Database ID:** `3928417306`
 - **Author:** the founder
 - **Date:** 2026-09-03
@@ -154,7 +154,7 @@ not a replacement for repository instructions.
 
 ### PR #97 — no legacy parsing paths
 
-- **Comment:** https://github.com/nabooai/coding-session-analyzer/pull/97#discussion_r3928418756
+- **Comment:** PR #97 discussion `3928418756`
 - **Database ID:** `3928418756`
 - **Author:** the founder
 - **Date:** 2026-09-03
@@ -165,7 +165,7 @@ not a replacement for repository instructions.
 
 ### PR #97 — review summary: comments, legacy, dicts and constants
 
-- **Review:** https://github.com/nabooai/coding-session-analyzer/pull/97#pullrequestreview-5106468852
+- **Review:** PR #97 review `5106468852`
 - **Database ID:** `5106468852`
 - **Author:** the founder
 - **Date:** 2026-09-03
@@ -180,7 +180,7 @@ not a replacement for repository instructions.
 
 ### PR #107 — durable state belongs in a database, not a module global
 
-- **Comment:** https://github.com/nabooai/coding-session-analyzer/pull/107#discussion_r3941083597
+- **Comment:** PR #107 discussion `3941083597`
 - **Database ID:** `3941083597`
 - **Author:** the founder
 - **Date:** 2026-09-05
@@ -202,7 +202,7 @@ not a replacement for repository instructions.
 
 ### PR #106 — models use the typed declarative ORM, not a bare Core Table
 
-- **Comment:** https://github.com/nabooai/coding-session-analyzer/pull/106#discussion_r3941076044
+- **Comment:** PR #106 discussion `3941076044`
 - **Database ID:** `3941076044`
 - **Author:** the founder
 - **Date:** 2026-09-05
@@ -219,7 +219,7 @@ not a replacement for repository instructions.
 
 ### PR #106 — paths are absolute and built with pathlib
 
-- **Comment:** https://github.com/nabooai/coding-session-analyzer/pull/106#discussion_r3941078691
+- **Comment:** PR #106 discussion `3941078691`
 - **Database ID:** `3941078691`
 - **Author:** the founder
 - **Date:** 2026-09-05
@@ -233,7 +233,7 @@ not a replacement for repository instructions.
 
 ### PR #107 — imports are absolute, never relative
 
-- **Comment:** https://github.com/nabooai/coding-session-analyzer/pull/107#discussion_r3941183666
+- **Comment:** PR #107 discussion `3941183666`
 - **Database ID:** `3941183666`
 - **Author:** the founder
 - **Date:** 2026-09-05
@@ -250,7 +250,7 @@ not a replacement for repository instructions.
 
 ### PR #108 — a result set is keyed by the query, not by a parallel list
 
-- **Comment:** https://github.com/nabooai/coding-session-analyzer/pull/108#discussion_r3941232034
+- **Comment:** PR #108 discussion `3941232034`
 - **Database ID:** `3941232034`
 - **Author:** the founder
 - **Date:** 2026-09-05
@@ -269,7 +269,7 @@ not a replacement for repository instructions.
 
 ### PR #108 — the over-explaining rule did not land
 
-- **Comment:** https://github.com/nabooai/coding-session-analyzer/pull/108#discussion_r3941234857
+- **Comment:** PR #108 discussion `3941234857`
 - **Database ID:** `3941234857`
 - **Author:** the founder
 - **Date:** 2026-09-05
