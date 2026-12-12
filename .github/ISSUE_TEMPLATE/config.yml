@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Documentation
+    url: https://nabooai.github.io/coding-session-analyzer/
+    about: Install, operate, and architecture guides.
   - name: Security vulnerability
-    url: ../../security/advisories/new
+    url: https://github.com/nabooai/coding-session-analyzer/blob/master/SECURITY.md
     about: Report security issues privately. Do not open a public issue.
