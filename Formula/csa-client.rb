@@ -3,7 +3,11 @@
 
 # Homebrew formula for csa-client. This repo is the tap:
 #   brew tap csa/csa https://github.com/nabooai/coding-session-analyzer
+#   brew trust csa/csa
 #   brew install csa-client
+#
+# Current Homebrew taps this repository, then refuses to load the formula until the tap is
+# trusted. `brew trust csa/csa` records https://github.com/nabooai/coding-session-analyzer.
 #
 # After each client release, set `version` to the tag without its `v` and each sha256 to the
 # matching line of that release's checksums.txt (the release job summary prints both). The two
@@ -11,27 +15,27 @@
 class CsaClient < Formula
   desc "Watches Claude Code sessions and ships them to your team's CSA server"
   homepage "https://github.com/nabooai/coding-session-analyzer"
-  version "0.1.2" # RELEASE-AUTOMATION: set to the git tag (no leading `v`)
+  version "0.2.5" # RELEASE-AUTOMATION: set to the git tag (no leading `v`)
 
   on_macos do
     on_arm do
       url "https://github.com/nabooai/coding-session-analyzer/releases/download/v#{version}/csa-client-darwin-arm64"
-      sha256 "4c0a405b8258443cad6907b098176d2b6421dc0e15c9fa02abe7c19e0b4b0f90" # RELEASE-AUTOMATION
+      sha256 "6c2427057f5af1ae8dcf1c5b605d59c066cfca4f8b82cb38a181e25649d07a03" # RELEASE-AUTOMATION
     end
     on_intel do
       url "https://github.com/nabooai/coding-session-analyzer/releases/download/v#{version}/csa-client-darwin-amd64"
-      sha256 "dd61b9e8f1a14c7ddb8963d457d61f5ffd45d2837c9a5ec23e8ff87e1c01660b" # RELEASE-AUTOMATION
+      sha256 "23cb77d45dc14f4d1009dfca815cf29c7d1f9d844113680a38ed42951259f5b7" # RELEASE-AUTOMATION
     end
   end
 
   on_linux do
     on_arm do
       url "https://github.com/nabooai/coding-session-analyzer/releases/download/v#{version}/csa-client-linux-arm64"
-      sha256 "7852695441bbb10ab1c8cc85561f9b6efee0f5acbf9379729901d1d09392c60c" # RELEASE-AUTOMATION
+      sha256 "e1e3987ddd1f290fc59fde49cc7132ba4de6f9c4318d17e36ff90f8985635755" # RELEASE-AUTOMATION
     end
     on_intel do
       url "https://github.com/nabooai/coding-session-analyzer/releases/download/v#{version}/csa-client-linux-amd64"
-      sha256 "fc0b71c33de978c4bb41c299aa21d726b4b9aa6fd3e0fa30f304bab6bbbfb6e0" # RELEASE-AUTOMATION
+      sha256 "dc7e486fbc82556561e20ea5a929f75be6a479f020af0a0af2009734ce17a6ae" # RELEASE-AUTOMATION
     end
   end
 
