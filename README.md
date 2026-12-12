@@ -11,13 +11,13 @@ Your team's finished coding sessions become searchable, evidence-backed facts, r
   <a href="https://github.com/nabooai/coding-session-analyzer/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/nabooai/coding-session-analyzer/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
   <a href="https://github.com/nabooai/coding-session-analyzer/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/nabooai/coding-session-analyzer"></a>
-  <a href="docs-site/index.md"><img alt="Docs" src="https://img.shields.io/badge/docs-read-informational"></a>
+  <a href="https://nabooai.github.io/coding-session-analyzer/"><img alt="Docs" src="https://img.shields.io/badge/docs-read-informational"></a>
   <a href="#self-hosted-and-private"><img alt="Self-hosted" src="https://img.shields.io/badge/self--hosted-yes-success"></a>
 </p>
 
 <p align="center">
   <a href="#quickstart">Quickstart</a> ·
-  <a href="docs-site/index.md">Docs</a> ·
+  <a href="https://nabooai.github.io/coding-session-analyzer/">Docs</a> ·
   <a href="docs/architecture.md">Architecture</a> ·
   <a href="https://github.com/nabooai/coding-session-analyzer/blob/master/SECURITY.md">Security</a> ·
   <a href="https://github.com/nabooai/coding-session-analyzer/issues">Issues</a>
