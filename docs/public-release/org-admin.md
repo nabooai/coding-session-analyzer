@@ -1,11 +1,12 @@
-# Org admin — running CSA for more than one company
+# Org admin: multiple workspaces on one server
 
-CSA is **one central deployment**; tenant isolation happens on our side, never by giving a customer their
-own server. This is the server administrator's CLI runbook: create an org, hand out its invite, revoke a
-token, delete an org — and what changes for self-host design partners (nothing).
+One CSA server can hold several workspaces. Each workspace is an org, and its corpus file is the
+isolation boundary: the server opens that file, rather than running a separate process per workspace.
+This is the server administrator's CLI runbook: create a workspace, hand out its invite, revoke a
+token, delete a workspace, and what stays the same when the server has only the `default` workspace.
 
-> **v1 scope:** we create orgs by hand. No self-serve signup and no billing. Sign-in through an identity
-> provider is [`../sso.md`](../sso.md).
+> **v1 scope:** workspaces are created with the server CLI. There is no self-serve signup and no billing.
+> Sign-in through an identity provider is [`../sso.md`](../sso.md).
 
 ## The model in one paragraph
 
@@ -14,11 +15,11 @@ Every authenticated request resolves to a **principal**: `{email, org_id, role, 
 invite and taxonomy, or `member`); `service` marks a service token an admin minted for an agent or a
 pipeline. No credential reaches more than one org, and there is no operator plane over HTTP.
 `org_id` comes **only**
-from the credential — never a header, never a request body. It selects the tenant's **corpus file**
+from the credential, never a header, never a request body. It selects that workspace's **corpus file**
 (`data/orgs/<org>/analyzer.db`). That file *is* the isolation boundary: cross-org leakage is prevented by
 which file gets opened, not by remembering `WHERE org_id = ?` on ~256 queries in 12 modules. (Two paths
 made the predicate approach unworkable here: `analyzer/ask.py` has an LLM **author the SQL at request
-time**, and fact ids are content hashes — `sha1(claim)` — so an identical claim in two companies collides
+time**, and fact ids are content hashes, `sha1(claim)`, so an identical claim in two workspaces collides
 in every ref-keyed table. Per-org files make both non-issues.)
 
 Two planes, two files, deliberately separate:
@@ -27,7 +28,7 @@ Two planes, two files, deliberately separate:
 |---|---|---|
 | Control | `data/control.db` | orgs, invites (hashed), user tokens (hashed), admin audit log |
 | Data | `data/orgs/<org>/analyzer.db` | that org's corpus. Plus its own `extracted/` + `pending/` |
-| Data (self-host) | `data/analyzer.db` | the **`default`** org — the historical layout, byte-for-byte |
+| Data (self-host) | `data/analyzer.db` | the **`default`** org, the historical layout, byte-for-byte |
 
 ## Auth modes
 
@@ -36,43 +37,46 @@ There are **two**.
 | `CSA_AUTH` | Use | Identity | Org |
 |---|---|---|---|
 | `off` | loopback dev only (boot-refuses on a public bind) | none | `default` |
-| `org` | everything else, self-host and SaaS alike | verified, per token | per token |
+| `org` | every deployment except loopback dev | verified, per token | per token |
 
 `token` and `cloudflare` are no longer modes; the server refuses to boot with them. An `.env` that says
 `CSA_AUTH=token` changes to `org` and nothing else about that install changes. CSA does not read a
 Cloudflare Access JWT; verified identity comes from the identity provider set with `csa.py sso set`
 ([`../sso.md`](../sso.md)).
 
-On a deployment that hosts tenants, `CSA_AUTH_TOKEN` is **refused**: every request gets a 401 telling
-the client to run `csa-client setup`, from the moment the first org exists or `default` is adopted.
-There is no deployment-wide HTTP administration API for it to reach. `csa.py org tokens` lists every
-machine that holds a per-user token; one missing from that list still sends the shared secret.
+On a server that hosts workspaces (any org row, including an adopted `default`), `CSA_AUTH_TOKEN` is
+**refused**: every request gets a 401 telling the client to run `csa-client setup`, from the moment
+the first org exists or `default` is adopted. There is no deployment-wide HTTP administration API for
+it to reach. `csa.py org tokens` lists every machine that holds a per-user token; one missing from
+that list still sends the shared secret.
 
-On a **self-host** box (no provisioned orgs, `default` not adopted) the shared secret is not an
-"operator credential" at all — it is *the* credential, the one every `csa-client` on that team sends.
+On a server with no provisioned orgs, and with `default` not adopted, the shared secret is not an
+operator credential. It is *the* credential, the one every `csa-client` on that team sends.
 Nothing there changes.
 
 **A server can no longer get stuck refusing to boot because an org was created by accident.** That
 failure mode, and the `csa.py org delete <org>` recovery it needed, both belong to the mode split. There
 is no single-tenant mode to be half-migrated out of any more.
 
-What creating an org DOES change, and this is worth knowing before you do it on a private box: the
-deployment becomes multi-tenant, which switches off the env-invite path (`/cli-auth` then accepts only
-real org invites) and switches the signed-out front door to the marketing landing with its public
-"Request a workspace" form. Set the `request_webhook` setting first. Deleting the org reverses both.
+What creating an org does change, before you do it on a server that already has users: the server
+becomes multi-workspace. That switches off the env-invite path (`/cli-auth` then accepts only real org
+invites) and refuses `CSA_AUTH_TOKEN`. The signed-out front door stays the sign-in unless
+`request_webhook` is set. With that setting, a bare visit shows the public landing and its "Request a
+workspace" form. Deleting the last org turns the env-invite path and the shared secret back on.
+Clearing `request_webhook` removes the request form.
 
 ## Create an org
 
 ```bash
-# On the server, from server/. Creating an org makes this deployment MULTI-TENANT, which makes
-# CSA_AUTH_TOKEN refused everywhere, closes the env-invite path, and flips the signed-out front door
-# to the public landing. See the section above before running this on a box that has users.
+# On the server, from server/. Creating an org makes this server multi-workspace: CSA_AUTH_TOKEN is
+# refused everywhere and the env-invite path closes. The public landing appears only when
+# request_webhook is set. See the section above before running this on a server that has users.
 uv run python csa.py org create "Acme Corp"
 #   org:    acme-corp
-#   invite: inv_XCq3…            <- shown ONCE. Only a hash is stored; we cannot recover it.
+#   invite: inv_XCq3…            <- shown ONCE. Only a hash is stored; it cannot be recovered.
 ```
 
-Give the invite to the customer. Their developers run the one-liner
+Give the invite to the people who will use that workspace. They run the one-liner
 (`curl -sSL https://<server>/install | sh`), paste the invite on the Authorize page, and each gets their
 own token bound to `acme-corp` + their email + hostname. See `install-client.md`.
 
@@ -84,7 +88,7 @@ uv run python csa.py org tokens --org acme-corp
 #   3b8e07af…    boss@acme.com      acme-corp  admin    MBP-1     2026-07-16T08:40:00Z  active
 ```
 
-`last_used_at` exists so revoking is not guesswork — you can see what you are about to break. It is
+`last_used_at` exists so revoking is not guesswork. You can see what you are about to break. It is
 refreshed at most hourly, so it is a "roughly when", not an audit-grade access log.
 
 ## Rotate an invite / revoke a token
@@ -107,48 +111,48 @@ uv run python csa.py org delete acme-corp     # prompts; --yes to skip
 ```
 
 Removes the corpus, queue, extraction cache (one `rm -rf` of `data/orgs/acme-corp`), every token, and the
-org row. The `admin_log` entry survives on purpose — it is the record that the deletion happened.
+org row. The `admin_log` entry survives on purpose. It is the record that the deletion happened.
 
-**What this does not reach**, and you must be able to say so on a call:
-- **Backups / volume snapshots** — deletion is not retroactive. Decide your retention and disclose it.
-- **The `default` org is refused** — that is the self-host corpus itself, not a tenant.
+**What this does not reach:**
+- **Backups / volume snapshots.** Deletion is not retroactive. A snapshot still holds the corpus until that snapshot is deleted.
+- **The `default` org is refused.** That is the self-host corpus itself (`data/analyzer.db`), not a provisioned workspace.
 
-## Self-host design partners: nothing changes
+## One workspace on your own server
 
-A company running their own CSA runs `CSA_AUTH=org` + `CSA_AUTH_TOKEN`
-and is the **`default`** org. The shared secret is NOT demoted there: with no provisioned orgs it is
-that team's own credential, not an operator's, and there is nobody to isolate them from.
+A server with no provisioned org runs `CSA_AUTH=org` + `CSA_AUTH_TOKEN`
+and is the **`default`** org. The shared secret is not demoted there: with no provisioned orgs it is
+that team's own credential, and there is no second workspace to isolate.
 `default` *is* `data/analyzer.db`, the same file, same path, same layout as before the org layer. There is
 **no migration**: existing installs and `server/e2e/trial.sh` behave exactly as they did. Client-asserted identity via `X-CSA-User` still works there, as documented.
 
-For self-host, `CSA_ORG_INVITE` (or, unset, `CSA_AUTH_TOKEN`) is the invite the `cli-auth` page accepts,
-onboarding the team into `default`. That env fallback switches **off** as soon as the deployment hosts
-tenants — any provisioned org, or `default` itself adopted as one — so the shared secret can never double
-as a live invite on a box that serves customers. The gate is **tenancy, not the auth mode**: every
-self-host box runs `org` too, so gating on the mode would kill `/cli-auth` for all of them.
+On that server, `CSA_ORG_INVITE` (or, unset, `CSA_AUTH_TOKEN`) is the invite the `cli-auth` page accepts,
+onboarding the team into `default`. That env fallback switches **off** as soon as the server hosts
+workspaces (any provisioned org, or `default` itself adopted as one), so the shared secret can never double
+as a live invite on a server with more than the unadopted default. The gate is **tenancy, not the auth mode**: every
+server runs `org` too, so gating on the mode would close `/cli-auth` for a single-team install as well.
 
-## Known ceilings in v1 (say these out loud to customers)
+## Known limits
 
-- **No cross-org view — for us either.** There is deliberately no super-view API, and the shared
-  secret is *refused* on every route rather than merely lacking a listing endpoint. That is still a
-  statement about the API surface, **not** an access control: we have shell on the box and the files
-  are right there. Do not let that tempt you into upgrading this sentence.
-- **The local overview CLI opens every tenant's corpus file.** `csa.py org overview` reads session
+- **No cross-workspace view in the API.** There is deliberately no super-view API, and the shared
+  secret is *refused* on every route rather than merely lacking a listing endpoint. That is a
+  statement about the API surface, **not** an access control: anyone with a shell on the server can
+  read the files. Do not describe the missing API as a promise that the host cannot read workspace data.
+- **The local overview CLI opens every workspace's corpus file.** `csa.py org overview` reads session
   counts, fact counts, spend and last activity. There is no network route for it, but someone with
   shell access to the server already has filesystem access. Do not claim host operators cannot read
-  tenant files.
-- **Improve is org-wide for workspace admins.** It used to be operator-only. A customer's own admin can
-  now see every member's cost, idle time, failed calls and file paths *inside their own org*. That is
-  the intended tenancy model, and it is a real change in who sees those numbers.
-- **We are not a processor of your data at all; the endpoint you configure is.** Every model call goes
-  through one seam (`analyzer/llm.py`) to the endpoint you configure, with your key: a provider on
+  workspace files.
+- **Improve is org-wide for workspace admins.** It used to be operator-only. A workspace admin can
+  see every member's cost, idle time, failed calls and file paths *inside their own org*. That is
+  the intended model, and it is a real change in who sees those numbers.
+- **Model calls go to the endpoint configured on this server.** Every model call goes
+  through one seam (`analyzer/llm.py`) to that endpoint, with its key: a provider on
   Admin > AI Models, or with none registered the Claude credential in `.env` (`ANTHROPIC_BASE_URL` for
   a gateway). Three prompt classes reach it: the redacted transcript of a session,
   at extraction; the extracted facts, at judging; the question plus the facts that matched it, in ask,
-  route and search. Nothing else leaves the box (`egress.md`). On the hosted service the same three
-  classes go to the operator's endpoint on the operator's key, and that belongs in the contract.
+  route and search. Nothing else leaves the box (`egress.md`). The person who runs the server chooses
+  the endpoint and holds the key.
 - **Redaction is best-effort.** [`redaction.md`](../redaction.md) says outright that redacted output is not
-  "safe to share" on its own. Say so before signing, not after.
+  "safe to share" on its own.
 - **One api container by design.** One api, one mcp, one etl ([`process-state.md`](../development/process-state.md)): the
   judge lock and the request-rate window live in the api process, the drain timers in the etl process.
   One SQLite writer per file (corpus, telemetry, control). The `backup` compose profile snapshots
@@ -160,30 +164,30 @@ self-host box runs `org` too, so gating on the mode would kill `/cli-auth` for a
   (`csa.py org config <org> --set daily_usd=… daily_tokens=…`). Past either, sessions are **stored and
   queued**, never dropped: the client dedups on a marker in
   `~/.csa/shipped/`, so denying could lose a session permanently. Drain them with `csa.py drain` once
-  you've talked to the customer. Per-customer burn is visible: each org's `costs` table *is* its bill.
+  you raise the cap or choose to spend the queued sessions. Each workspace's `costs` table is that workspace's spend.
 
-## Audit-log limits (disclose these to customers)
+## Audit-log limits
 
 `admin_log` records every *mutating* admin action (among them `create_org`, `rotate_invite`,
 `mint_token`, `revoke`, `set_role`, `config_set`, `sso_set`, `provider_saved`, `delete_org`) with a
-timestamp. Its limits, which a DPA/security questionnaire will ask about:
+timestamp. Its limits, which a security review will ask about:
 
 - **No administrator-actor column.** The log records *what* changed, not which person at the host ran
-  a CLI command. Tenant token mints still carry the developer's email and hostname. Named host-admin
-  identity is a follow-up if a remote operator plane is ever rebuilt.
-- **Reads are not logged.** `list_orgs`, `list_tokens` and local CLI reads leave no record, so "did
-  someone with shell access view our metadata" is unanswerable from this log.
-- **`delete_org` leaves residual PII in the log by design.** The surviving `mint_token` rows still hold the
-  deleted org's developer emails + hostnames — that *is* the record of what existed, but it is customer PII
+  a CLI command. Token mints still carry the developer's email and hostname. CLI rows have no named
+  host-admin identity.
+- **Reads are not logged.** `list_orgs`, `list_tokens` and local CLI reads leave no record, so whether
+  someone with shell access viewed a workspace's metadata is unanswerable from this log.
+- **`delete_org` leaves residual personal data in the log by design.** The surviving `mint_token` rows still hold the
+  deleted org's developer emails + hostnames. That *is* the record of what existed, but it is personal data
   that outlives the corpus, so account for it in your retention policy.
 
-`GET /api/org/audit` hands a tenant admin their own slice of this log, and **declares both gaps in its own
-payload** (`"limits": {"actor": false, "reads_logged": false}`) rather than leaving a customer to infer
+`GET /api/org/audit` hands a workspace admin their own slice of this log, and **declares both gaps in its own
+payload** (`"limits": {"actor": false, "reads_logged": false}`) rather than leaving an admin to infer
 them from a blank column.
 
-## The tenant-admin surface: `/api/org/*`
+## The workspace-admin surface: `/api/org/*`
 
-A customer managing their **own** workspace. It is the only HTTP administration surface and can
+The HTTP surface for a workspace admin managing their **own** workspace. It is the only HTTP administration surface and can
 never be pointed at another org.
 
 | route | does |
@@ -237,14 +241,13 @@ curl -X POST https://csa.example.com/api/org/member/revoke \
 Requires `role="admin"` on the caller's token (`csa.py org tokens` shows roles). This grants authority
 inside exactly that workspace; it never grants cross-workspace access.
 
-## Also run the SaaS in org mode
+## The trial compose file uses org mode
 
 `docker-compose.trial.yml` defaults to `CSA_AUTH=org`. A budget is each workspace's own
-(`csa.py org config <org> --set daily_usd=<budget>`; the default 0 means no cap). `CSA_AUTH_TOKEN` is only the self-host team's
-credential; on a box that hosts tenants it is refused. Everything else — bind mount, health check,
-MCP — is identical.
+(`csa.py org config <org> --set daily_usd=<budget>`; the default 0 means no cap). `CSA_AUTH_TOKEN` is only the credential of a server that has not provisioned a workspace.
+On a server that hosts workspaces it is refused. Bind mount, health check, and MCP are the same either way.
 
-Turning an existing single-tenant deployment into a named tenant is `csa.py org adopt-default`
+Turning an existing single-workspace deployment into a named workspace is `csa.py org adopt-default`
 ([install-server.md](install-server.md) §4a): one INSERT, zero bytes moved. Deleting the `default`
 org row in `control.db` undoes it.
 
@@ -252,11 +255,11 @@ org row in `control.db` undoes it.
 
 Set the **`request_webhook`** setting (`csa.py org config <org> --set request_webhook=https://...`; a
 deployment setting, so any org id works) and the server POSTs a one-line JSON message (`{"text": …}`,
-Slack-incoming-webhook shaped) to it each time a NEW request lands from the landing page — carrying the
+Slack-incoming-webhook shaped) to it each time a NEW request lands from the landing page, carrying the
 company, email, and the exact `csa.py org approve <id>` command. Unset (the default) means no notice;
 the request still lands as a pending row you list with `csa.py org requests`. It fires only on a genuinely
 new request (duplicate re-submits are silent), in a background thread (a slow/dead webhook never delays or
-breaks the request), and is fail-open (errors are logged, never surfaced). The URL is yours — a Slack
+breaks the request), and is fail-open (errors are logged, never surfaced). The URL is yours: a Slack
 channel, or any endpoint you route from.
 
 ## Cross-workspace administration is CLI-only
@@ -279,7 +282,7 @@ it must not restore a shared deployment secret.
 
 ## Fleet: asking machines for history
 
-Configuration used to flow one way — a laptop decided what it shipped and the server had no say. A
+Configuration used to flow one way. A laptop decided what it shipped and the server had no say. A
 **directive** is one admin instruction, `{who, since}`: *ship me everything from this date*. Issue it
 with `csa.py org fetch <org>` over SSH and monitor it with `csa.py org fleet <org>`.
 
@@ -305,7 +308,7 @@ facts are extracted and the text is deleted.
 | Where | `data/orgs/<org>/archive/<sid>.json`, the org's own directory |
 | Purged by | The ETL, every 60 minutes (`drain_loop.PURGE_MIN`), each workspace against its own window. Under `forever` nothing is aged out; only a forget removes a transcript. |
 | Clock starts | When the session **reaches the server**, not when it was recorded. A backfilled six-month-old session is kept 30 days from upload. |
-| Scope | **Per workspace.** Every org on a server carries its own value; turning it on for one tenant changes nothing for the others. |
+| Scope | **Per workspace.** Every org on a server carries its own value; turning it on for one workspace changes nothing for the others. |
 | Deleted by | `/api/forget`, along with everything else derived from that session. The owner (or the credential that shipped it) may forget their own sessions; a workspace admin may forget any session in their org. An admin of another org gets the same answer as for an id that never existed. |
 
 Turning it back to `0` **clears** what is already stored on the next purge: a disable is not a freeze.
@@ -360,5 +363,5 @@ the window at its next session start and resumes.
 
 ```bash
 server/e2e/run.sh org        # two orgs, one deployment, every cross-org negative
-server/e2e/run.sh trial      # the legacy single-tenant gate — must stay green
+server/e2e/run.sh trial      # the single-workspace trial gate. Must stay green.
 ```
