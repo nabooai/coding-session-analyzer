@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ASSETS, CONNECT, FIRST_RUN, firstRunSteps, installLine, invitePaste, macSteps, machineLine, modelReady, parseChecksums, setupLine, winSetupLine } from "./connect";
+import { ASSETS, CONNECT, FIRST_RUN, chatSteps, firstRunSteps, installLine, invitePaste, macSteps, machineLine, modelReady, parseChecksums, setupLine, winSetupLine } from "./connect";
 
 const BASE = "https://csa.example.com";
 
@@ -167,5 +167,20 @@ describe("the admin's first-run steps", () => {
     expect(modelReady(0, "NONE: register a provider on AI Models (or set ANTHROPIC_API_KEY); extraction and recall fail until then")).toBe(false);
     expect(modelReady(0, "Claude via an Anthropic API key from the environment (sonnet); nothing registered on AI Models")).toBe(true);
     expect(modelReady(1, "NONE: anything")).toBe(true);
+  });
+});
+
+describe("chatSteps", () => {
+  it("names this server's own host, never a fixed one", () => {
+    expect(chatSteps(BASE)[1]).toContain("csa.example.com");
+    expect(chatSteps("https://csa.other.test:8443").join(" ")).toContain("csa.other.test:8443");
+  });
+
+  it("ends on the command that sends a chat", () => {
+    expect(chatSteps(BASE).at(-1)).toContain("/csa:send-session");
+  });
+
+  it("uses no em or en dash", () => {
+    for (const s of [...chatSteps(BASE), CONNECT.chatNote, CONNECT.chatWarn, CONNECT.chatButton]) expect(s).not.toMatch(/[—–]/);
   });
 });

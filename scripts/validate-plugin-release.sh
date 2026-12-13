@@ -41,7 +41,7 @@ print("plugin-v%s" % version)
 PY
 
 cmp csa-plugin/scripts/redact.py server/analyzer/redact.py
-python3 -m py_compile csa-plugin/scripts/csa.py csa-plugin/scripts/csa_commands.py csa-plugin/scripts/redact.py
+python3 -m py_compile csa-plugin/scripts/csa.py csa-plugin/scripts/csa_commands.py csa-plugin/scripts/chat.py csa-plugin/scripts/redact.py
 
 if [[ "${PLUGIN_RUN_TESTS:-1}" == 1 ]]; then
   python3 -m pytest --noconftest -q server/tests/test_plugin_client.py
