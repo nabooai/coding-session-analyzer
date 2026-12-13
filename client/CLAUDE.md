@@ -12,6 +12,7 @@ command exists to set up, scope, inspect or undo that. User docs: [README.md](RE
 | `init.go` | `init` (shared-token wizard, then setup's hooks), `install`/`uninstall`, `only`/`ignore`, `team`, `demo` |
 | `ship.go` | `ship` (SessionEnd) and `ship --sweep` (SessionStart), fleet directives |
 | `hook.go` | `hook` (ambient recall) and the settings.json hook installer |
+| `cowork.go` | Claude Desktop Cowork: discovery, `cowork [pick]`, `ship --cowork` and its launchd job |
 | `config.go` | `~/.csa/config.json` and the consent predicates |
 | `doctor.go`, `update.go` | `doctor`, `version`/`update` |
 | `authstatus.go`, `certerr.go` | the 401 and TLS markers a detached ship leaves for the next prompt |
@@ -38,6 +39,9 @@ command exists to set up, scope, inspect or undo that. User docs: [README.md](RE
 - **Two shipping paths, never both.** `setup` and `init` wire three hooks; `init --install` runs
   the watcher instead (bot/CI hosts). Wiring hooks retires a login watcher; `install` refuses where
   hooks ship. A command that connects a machine ends with it shipping, never with "one step left".
+- **Cowork ships only for picked accounts.** `cowork_accounts` empty means no Cowork session ships;
+  picking is the consent, so adding Cowork needed no policy bump. Its launchd job (`com.csa.cowork`)
+  is not a login watcher: it never touches `~/.claude/projects`, and `csaAgents` must not match it.
 - **Config is `~/.csa/config.json`, mode 0600.** The `CSA_*` variables in README.md are dev
   overrides. There is no default server and no consent-free path.
 

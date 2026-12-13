@@ -130,6 +130,27 @@ Subagent transcripts follow their project's rule.
 `ignore` wins over `only`. An empty `only` list ships every folder. Both are read on every ship,
 before the transcript is opened, and neither is retroactive.
 
+### Claude Desktop Cowork
+
+```bash
+csa-client cowork                    # the Claude accounts with Cowork sessions here, and which ship
+csa-client cowork pick               # choose those accounts; 'none' stops shipping Cowork
+```
+
+Cowork runs Claude Code in a VM, one session folder each under
+`~/Library/Application Support/Claude/local-agent-mode-sessions`, and no Claude Code hook fires for it.
+Nothing from Cowork ships until you pick an account, at `setup` or with `cowork pick`. A session's
+account is the one it ran as, read from its own `.claude/.claude.json`, and picked accounts ship as
+your CSA identity, from the history cutoff you chose at setup onward. On macOS a launchd job
+(`com.csa.cowork`) runs every 10 minutes and ships each session once it has been idle 15 minutes,
+with the same redaction and markers; elsewhere run `csa-client ship --cowork` on a schedule. The
+server files a session under the folder you gave Cowork, else under the project `cowork`.
+
+`only` and `ignore` match Cowork's own folder names (`-sessions-<name>`), not the folder it worked
+in. So `ignore '*secret-repo*'` does not hold back a Cowork session about that repo, and any `only`
+list holds back every Cowork session unless it matches `-sessions-*`. `cowork` and `doctor` show how
+many are held back. `hook off` does not stop Cowork shipping; `cowork pick` with `none` does.
+
 ### Delete what already shipped
 
 ```bash
@@ -144,15 +165,15 @@ csa-client forget --project '*secret-repo*'          # every local session in a 
 | command | does |
 |---|---|
 | `setup` | connect this machine (above) |
-| `only`, `ignore`, `redact`, `forget` | choose what ships (above) |
+| `only`, `ignore`, `cowork`, `redact`, `forget` | choose what ships (above) |
 | `doctor` | read-only health report: config, hooks, allowlist, credential, last ships. Send it to your admin. |
 | `team` | who ships to this server, with session counts. Works offline from a cache. |
 | `demo` | open Claude Code on a question the team memory can answer |
 | `version` / `update` | print the version; replace the binary with the build your server publishes |
 | `uninstall [--purge]` | remove the hooks, the MCP server, the watcher and the installed binary. `--purge` also deletes `~/.csa`. Shipped sessions stay; use `forget`. |
-| `hook off` | remove every CSA hook. This stops shipping too, not only recall. |
+| `hook off` | remove every CSA hook. This stops shipping Claude Code sessions too, not only recall. |
 
-`hook`, `ship` and `ship --sweep` are what Claude Code runs. You do not type them.
+`hook`, `ship` and `ship --sweep` are what Claude Code runs, and `ship --cowork` is what launchd runs. You do not type them.
 
 ## Troubleshooting
 

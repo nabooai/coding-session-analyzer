@@ -106,7 +106,7 @@ The laptop holds no model, key or database. Details: [architecture](docs/archite
 
 ## Status
 
-Early and moving. Claude Code is the supported source today; Codex, Cursor and GitHub Copilot are not supported
+Early and moving. Claude Code is the supported source today, including Claude Desktop's Code tab and Cowork; Codex, Cursor and GitHub Copilot are not supported
 yet. It is built for one team on one server: a single container with SQLite on one volume, no managed cloud.
 Sign-in works through OpenID Connect (Okta, Entra, Keycloak, Google Workspace) or invite links. Next up is
 better handling of facts that later turn out to be superseded

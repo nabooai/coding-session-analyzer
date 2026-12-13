@@ -71,6 +71,9 @@ type config struct {
 	// ClaudeAccounts are other Claude Code logins this person confirmed at setup as their own; their
 	// sessions ship as Identity. Kept only while Identity stays the same.
 	ClaudeAccounts []string `json:"claude_accounts,omitempty"`
+	// CoworkAccounts are the Claude Desktop accounts whose Cowork sessions this person picked to ship
+	// as Identity. Empty ships none: picking an account is the consent for its Cowork sessions.
+	CoworkAccounts []string `json:"cowork_accounts,omitempty"`
 }
 
 // redactionMode is the effective redaction mode: the configured one, or "secrets" when unset.

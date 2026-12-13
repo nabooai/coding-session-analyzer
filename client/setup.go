@@ -267,6 +267,18 @@ For an automated/non-interactive setup, pass --yes:
 	})
 	fmt.Printf("%s Fetched org policy %s\n", okMark(), dim("(redaction floor: "+mode+")"))
 
+	sweepFrom := sweepFloor(*backfillF, prev)
+	coworkHere, _ := coworkAccountCounts(coworkSessions(coworkRoot()))
+	var askCowork func([]string) []string
+	if len(coworkHere) > 0 && !*yesF {
+		askCowork = func(current []string) []string { return pickCoworkAccounts(server, identity, mode, sweepFrom, current) }
+	}
+	coworkAccounts := coworkAccountsAfterSetup(prev, identity, askCowork)
+	if len(coworkHere) > 0 && *yesF {
+		fmt.Printf("Claude Desktop Cowork: %s. --yes does not change that; %s does.\n",
+			coworkChoiceWords(coworkAccounts), cyan(selfInvocation()+" cowork pick"))
+	}
+
 	// ---- COMMIT POINT — the first and only write ----------------------------------------------
 	// Carry forward the previous install's CF-Access creds and delegated mode (an upgrading
 	// CF-fronted or bot host must not lose them); the per-user token replaces the old shared token.
@@ -282,11 +294,12 @@ For an automated/non-interactive setup, pass --yes:
 		},
 		ServerArchiveDays: daysOrNone(creds.Policy.ArchiveDays), // the workspace's own, from the claim
 		ClaudeAccounts:    claudeAccounts,
+		CoworkAccounts:    coworkAccounts,
 	}
 	if prev != nil {
 		cfg.CFID, cfg.CFSecret, cfg.Delegated = prev.CFID, prev.CFSecret, prev.Delegated
 	}
-	cfg.SweepFrom = sweepFloor(*backfillF, prev)
+	cfg.SweepFrom = sweepFrom
 	retirePluginCredential(prev)
 	if err := saveConfig(configPath(), cfg); err != nil {
 		fatalf(1, "writing %s: %v", configPath(), err)
@@ -300,6 +313,9 @@ For an automated/non-interactive setup, pass --yes:
 	}
 
 	bin, settings := wireHooks()
+	if len(cfg.CoworkAccounts) > 0 || coworkScheduled() {
+		applyCoworkSchedule(cfg)
+	}
 	mcpRegistered := registerMCP(cfg, h, true)
 	if mcpRegistered {
 		fmt.Printf("%s MCP server \"csa\" registered with Claude Code\n", okMark())
@@ -320,6 +336,19 @@ func claudeAccountsAfterSetup(prev *config, identity, live string, confirm func(
 	}
 	if strings.Contains(live, "@") && live != identity && !slices.Contains(accounts, live) && confirm() {
 		accounts = append(accounts, live)
+	}
+	return accounts
+}
+
+// coworkAccountsAfterSetup: the picked Cowork accounts a re-run keeps (only while the identity is
+// unchanged), replaced by ask's answer when there is one to ask.
+func coworkAccountsAfterSetup(prev *config, identity string, ask func([]string) []string) []string {
+	var accounts []string
+	if prev != nil && prev.Identity == identity {
+		accounts = prev.CoworkAccounts
+	}
+	if ask != nil {
+		accounts = ask(accounts)
 	}
 	return accounts
 }
@@ -376,6 +405,9 @@ func printSetupPaths(bin, settings string, mcpRegistered bool) {
 	fmt.Printf("\n%s\n", bold("Everything this wrote:"))
 	for _, p := range []string{configPath(), bin, settings} {
 		fmt.Printf("  %s\n", cyan(p))
+	}
+	if coworkScheduled() {
+		fmt.Printf("  %s %s\n", cyan(coworkPlistPath(home)), dim("(ships Cowork sessions every 10 minutes)"))
 	}
 	fmt.Printf("  %s %s\n", cyan(filepath.Join(filepath.Dir(configPath()), "shipped")),
 		dim("(created as sessions ship — one marker per session)"))
