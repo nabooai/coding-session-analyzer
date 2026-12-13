@@ -8,6 +8,7 @@ normalises its transcript into Claude Code's event shape and everything downstre
 | Harness | Server parser (`server/analyzer/harness.py`) | Client discovery | Landing strip |
 |---|---|---|---|
 | Claude Code | `_claude_code` (identity adapter, the canonical shape) | `~/.claude/projects/**/*.jsonl`, hooks wired by `csa-client setup` | yes |
+| Claude Desktop Cowork | `_claude_code` (same shape; `project.py` takes the folder mounted at `/sessions/<vm>/mnt/<folder>`, else `cowork`, since the cwd is a VM path) | `<config dir>/Claude/local-agent-mode-sessions/**/.claude/projects/**/*.jsonl`, only for the Claude accounts picked with `csa-client cowork pick`; shipped by a launchd job, since no hook fires | no |
 | Pi (the Slack relay bot) | `_pi` (session v3 header; toolCall and toolResult mapped; project from the Slack channel; requester from `Initiated by:`) | the relay ships under its own credentials; the workspace's `relay_accounts` setting re-attributes | yes |
 | Codex, Cursor, GitHub Copilot | none yet | none yet | shown as a forward claim (founder decision, 2026-09-05) |
 

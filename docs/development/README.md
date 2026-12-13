@@ -16,6 +16,7 @@ it. Read the matching page before starting work in that area, not after getting 
 | [Landing copy](landing-copy.md) | changing a sentence on the public landing or sign-in: what may be claimed, and what the audit rejects |
 | [Operating traps](operations.md) | changing a boot check, compose files, `ui/dist` shipping, the client's hooks or retries |
 | [Agent workflow](agent-workflow.md) | working with Claude Code in this repo: the skills, agents and hooks under `.claude/` |
+| [Pull request factory](pr-factory.md) | opening a pull request: what `ci-gate` covers, and what still needs a careful review |
 
 Each page names a trap, why it bites, and the rule that prevents it, tied to a symbol or a test you
 can check. A component's `CLAUDE.md` carries a one-line pointer to the pages that apply to it. When

@@ -184,6 +184,8 @@ func printConsentNotice(server, identity, mode string, backfill bool, archiveDay
     to %s as they end. Teammates see the facts and quotes drawn from them; you and workspace admins can read a kept transcript.
   * Every project folder ships unless you narrow it with csa-client only pick
     or csa-client ignore '*repo-name*' (not retroactive).
+  * Claude Desktop Cowork sessions ship only from the Claude accounts you pick
+    (csa-client cowork pick), including what Cowork read from your files.
   * Redaction level: %s (%s).
   * Stripped before sending (pattern-based): %s.
   * KEPT on purpose: %s.
@@ -419,7 +421,8 @@ func runInit(args []string) {
 	// COMMIT POINT — the first and only write. Everything before could exit clean.
 	cfg := &config{
 		Server: server, Identity: identity, AuthToken: authToken, CFID: cfID, CFSecret: cfSecret, Backfill: backfill, Delegated: delegated,
-		Redaction: &redactPolicy{Mode: mode},
+		CoworkAccounts: coworkAccountsAfterSetup(prev, identity, nil),
+		Redaction:      &redactPolicy{Mode: mode},
 		Consent: &consentRecord{
 			PolicyVersion:        requiredPolicyVersion,
 			AcceptedAt:           time.Now().Format(time.RFC3339),
@@ -1234,8 +1237,15 @@ func runUninstall(args []string) {
 		fmt.Println("MCP: `claude` CLI not found — skip (remove manually if needed: claude mcp remove csa -s user)")
 	}
 
-	// 3. autostart + running agent
+	// 3. autostart + running agent, and the Cowork schedule
 	stopAutostart(home)
+	if coworkScheduled() {
+		if err := scheduleCowork(false); err != nil {
+			fmt.Println("Could not remove the Cowork schedule:", err)
+		} else {
+			fmt.Printf("%s Cowork schedule removed (%s)\n", okMark(), coworkPlistPath(home))
+		}
+	}
 
 	// 4. what the one-line installer wrote (~/.local/...). Removed even without --purge: this is our
 	// binary, not the user's data — and leaving a csa-client on PATH after "uninstall" invites a

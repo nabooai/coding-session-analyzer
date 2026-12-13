@@ -21,7 +21,6 @@ PRIVATE = {
     "095c2bb2889cab1c6cc3ae8b65e2987d2ad86c7cde35881953bee25dd57f6de1",
     "09850d92cdb8fae15b71dce59c869dcdacb0dbfb27afdae5c729ff3503e7bd25",
     "0f367f46dc4cea7aa9659e4df557cf0d10284ce7306ae4d8bec79c18bc19396e",
-    "13f1a6081cae256fe5571798704fc6892832b7d423d4f63df4a87d57a834fe0a",
     "19fdae560ec445e89bf1379cd4b4d06e6024b8e12bb7ddbbf293f892596bbae5",
     "2587ecc82db5f9a931ef8e2316b20f103f107225fa267ec469fcf1c86a677baf",
     "308c41fa2f1e329e8213880c0b5d5cee16e659e05c6be117ae40dc021291d53e",
@@ -111,6 +110,10 @@ def _leaks(text, forbidden):
 def _tracked():
     return subprocess.run(["git", "ls-files", "-z"], cwd=REPO, capture_output=True, text=True,
                           check=True).stdout.split("\0")
+
+
+def test_the_public_org_name_is_not_private():
+    assert _sha("nabooai") not in PRIVATE
 
 
 def test_the_guard_catches_a_planted_name():

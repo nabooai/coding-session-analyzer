@@ -10,6 +10,10 @@ _WORKTREE_MARKER = "/.claude/worktrees/"
 _WINDOWS_PATH = re.compile(r"^[A-Za-z]:[\\/]|^\\\\")
 # A home directory by shape alone (the server never sees the client's disk), after `\`->`/`.
 _HOME_ROOT = re.compile(r"^(?:[A-Za-z]:)?/(?:Users|home)/[^/]+$|^(?:[A-Za-z]:)?/root$", re.I)
+# Claude Desktop Cowork: a VM path named for the session, or a folder under Desktop's session store.
+_COWORK = re.compile(r"^/sessions/[a-z]+-[a-z]+-[a-z]+(?:/|$)|/local-agent-mode-sessions/")
+# A folder the user gave Cowork, mounted in its VM; dot-dirs there are Cowork's own skills and plugins.
+_COWORK_MOUNT = re.compile(r"^/sessions/[a-z]+-[a-z]+-[a-z]+/mnt/([^/.][^/]*)")
 
 
 def _scaffold_base(parts):
@@ -29,6 +33,8 @@ def normalize_project(cwd):
     Rule table (first match wins):
 
     1. no cwd (None/""/whitespace)                    -> "?"
+    1b. a Claude Desktop Cowork session's cwd          -> the folder the user mounted into it
+        (`/sessions/<vm>/mnt/<folder>`), else "cowork": the VM's name is the session's, not a project's.
     2. `<...>/<repo>/.claude/worktrees/<anything>[/...]` -> `<repo>`: every worktree and its subdirs.
     3. the same, but `<repo>` is a home root (`/Users/<x>`, `/home/<x>`, `/root`) -> the worktree name:
        `~/.claude/worktrees/` belongs to no repo, and a username is not a project.
@@ -54,6 +60,9 @@ def normalize_project(cwd):
     if _WINDOWS_PATH.match(p):
         p = p.replace("\\", "/")
     p = p.rstrip("/") or "/"                           # trailing slash must not empty the basename
+    if _COWORK.search(p):                              # rule 1b
+        mount = _COWORK_MOUNT.match(p)
+        return mount.group(1) if mount else "cowork"
 
     marker = p.find(_WORKTREE_MARKER)                  # rule 2, on the FIRST marker: a nested worktree
     if marker != -1:                                   # belongs to the outer repo

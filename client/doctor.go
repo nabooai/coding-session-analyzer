@@ -18,6 +18,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -119,6 +121,7 @@ func runDoctor(args []string) {
 		doctorAllowlistSection(),
 		doctorAutostartSection(watcher, hooksShip),
 		doctorShippingSection(watcher, hooksShip),
+		doctorCoworkSection(cfg, coworkSessions(coworkRoot()), coworkScheduled()),
 		doctorProjectsSection(),
 	)
 
@@ -191,8 +194,10 @@ func doctorConfigSection(cfg *config, cfgErr error) doctorSection {
 	switch {
 	case live == "":
 		sec.results = append(sec.results, dInfof("Claude Code isn't logged in with an email — can't check identity drift"))
-	case identityDrift(cfg.Identity, live):
-		sec.results = append(sec.results, dFailf("identity drift: consented as %s, Claude Code is now logged in as %s — re-run `csa-client setup`", cfg.Identity, live))
+	case cfg.identityDrift(live):
+		sec.results = append(sec.results, dFailf("identity drift: consented as %s, Claude Code is now logged in as %s. If it is yours, run `csa-client setup` while logged in as it", cfg.Identity, live))
+	case slices.Contains(cfg.ClaudeAccounts, live):
+		sec.results = append(sec.results, dOKf("Claude Code is logged in as %s, which you confirmed as yours (ships as %s)", live, cfg.Identity))
 	default:
 		sec.results = append(sec.results, dOKf("Claude Code identity matches consent (%s)", live))
 	}
@@ -448,6 +453,41 @@ func firstField(line string) string {
 		return f[0] + " " + f[1]
 	}
 	return line
+}
+
+func doctorCoworkSection(cfg *config, all map[string]coworkSession, scheduled bool) doctorSection {
+	sec := doctorSection{title: "Claude Desktop Cowork"}
+	listed, counts := coworkAccountCounts(all)
+	if len(listed) == 0 {
+		sec.results = append(sec.results, dInfof("no Cowork sessions on this machine"))
+		return sec
+	}
+	var chosen []string
+	if cfg != nil {
+		chosen = cfg.CoworkAccounts
+	}
+	held := coworkHeld(all)
+	for _, a := range listed {
+		switch {
+		case !slices.Contains(chosen, a):
+			sec.results = append(sec.results, dInfof("%s: %s, stays here", a, coworkLine(a, counts, held)))
+		case held[a] > 0:
+			sec.results = append(sec.results, dWarnf("%s: %s, ships", a, coworkLine(a, counts, held)))
+		default:
+			sec.results = append(sec.results, dOKf("%s: %s, ships", a, coworkLine(a, counts, held)))
+		}
+	}
+	switch {
+	case len(chosen) == 0:
+		sec.results = append(sec.results, dInfof("no account picked, so no Cowork session ships (`csa-client cowork pick`)"))
+	case scheduled:
+		sec.results = append(sec.results, dOKf("launchd %s ships every 10 minutes; log %s", coworkLabel, shipLogPath()))
+	case runtime.GOOS == "darwin":
+		sec.results = append(sec.results, dFailf("accounts are picked but the launchd schedule is missing: run `csa-client cowork pick`"))
+	default:
+		sec.results = append(sec.results, dInfof("run `csa-client ship --cowork` on a schedule to ship them"))
+	}
+	return sec
 }
 
 func doctorProjectsSection() doctorSection {

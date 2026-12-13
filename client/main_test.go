@@ -451,13 +451,20 @@ func TestConsentGate(t *testing.T) {
 		t.Fatal("current consent must pass")
 	}
 	// identity drift: only two DIFFERENT non-empty emails count; username fallbacks don't
-	if !identityDrift("a@x.com", "b@x.com") {
+	if !(&config{Identity: "a@x.com"}).identityDrift("b@x.com") {
 		t.Fatal("different emails must be drift")
 	}
 	for _, c := range [][2]string{{"a@x.com", "a@x.com"}, {"mara", "a@x.com"}, {"a@x.com", ""}, {"", ""}} {
-		if identityDrift(c[0], c[1]) {
+		if (&config{Identity: c[0]}).identityDrift(c[1]) {
 			t.Fatalf("%q vs %q must not be drift", c[0], c[1])
 		}
+	}
+	confirmed := &config{Identity: "a@x.com", ClaudeAccounts: []string{"a.personal@gmail.com"}}
+	if confirmed.identityDrift("a.personal@gmail.com") {
+		t.Fatal("a Claude login the person confirmed at setup must not be drift")
+	}
+	if !confirmed.identityDrift("stranger@gmail.com") {
+		t.Fatal("an unconfirmed login is drift even when other logins are confirmed")
 	}
 }
 
