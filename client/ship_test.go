@@ -313,8 +313,8 @@ func TestSweepDoesNotDoubleShipAnInFlightSession(t *testing.T) {
 	}
 
 	done := make(chan bool, 1)
-	go func() { done <- shipOne(server, "sess-race-1", transcript) }() // the SessionEnd ship, still in flight
-	<-inFlight                                                         // it is now parked in send(), no marker yet
+	go func() { ok, _ := shipOne(server, "sess-race-1", transcript); done <- ok }() // the SessionEnd ship, still in flight
+	<-inFlight                                                                      // it is now parked in send(), no marker yet
 
 	// The next SessionStart fires while that POST is open. It must NOT re-ship the same session.
 	runSweep(strings.NewReader(`{"session_id":"brand-new-session"}`))

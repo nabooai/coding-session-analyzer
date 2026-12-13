@@ -188,24 +188,24 @@ func shipGate() string {
 	return server
 }
 
-// shipOne ships a single transcript if it has grown past its marker. Returns true if it shipped.
-// Callers must have cleared shipGate() first.
-func shipOne(server, sid, path string) bool {
+// shipOne ships a single transcript if it has grown past its marker. shipped says it did; down says
+// the server is why it did not. Callers must have cleared shipGate() first.
+func shipOne(server, sid, path string) (shipped, down bool) {
 	if reason := excludedReason(path, loadIgnores(ignorePath()), loadIgnores(onlyPath())); reason != "" {
 		log.Printf("ship: skipping %s (%s)", sid, reason)
-		return false
+		return false, false
 	}
 	fi, err := os.Stat(path)
 	if err != nil {
 		log.Printf("ship: stat %s: %v", path, err)
-		return false
+		return false, false
 	}
 	// Duplicate-SessionEnd guard: a size high-water mark per session instead of
 	// mtime/hash bookkeeping. SessionEnd can fire more than once (clear/resume/logout); ship
 	// only when the transcript GREW past the last shipped size. The sweep reuses the same marker,
 	// so a session that already shipped on SessionEnd is never re-sent.
 	marker := shippedMarkerPath(sid)
-	shipped := func() bool {
+	alreadySent := func() bool {
 		b, err := os.ReadFile(marker)
 		if err != nil {
 			return false
@@ -213,25 +213,25 @@ func shipOne(server, sid, path string) bool {
 		last, _ := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
 		return fi.Size() <= last
 	}
-	if shipped() {
-		return false
+	if alreadySent() {
+		return false, false
 	}
 	// The marker only closes the window AFTER send() returns; claimShip closes it DURING (see there).
 	claim, ok := claimShip(sid)
 	if !ok {
-		return false // another ship of this session is mid-POST — it will write the marker
+		return false, false // another ship of this session is mid-POST — it will write the marker
 	}
 	defer releaseShip(claim)
-	if shipped() { // re-check under the claim: the ship we raced may have finished between the two
-		return false
+	if alreadySent() { // re-check under the claim: the ship we raced may have finished between the two
+		return false, false
 	}
-	if ok, _, _ := send(server, sid, path); !ok {
-		return false // send() already logged the failure; exit 0 — best-effort shipping
+	if ok, down, _ := send(server, sid, path); !ok {
+		return false, down // send() already logged the failure; exit 0 — best-effort shipping
 	}
 	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err == nil {
 		_ = os.WriteFile(marker, []byte(strconv.FormatInt(fi.Size(), 10)), 0o600)
 	}
-	return true
+	return true, false
 }
 
 // runShip handles one SessionEnd event, best-effort. Silent return (exit 0) on every gate:
@@ -256,7 +256,7 @@ func runShip(stdin io.Reader) {
 	// The session's subagent transcripts (<session>/subagents/[workflows/<wf>/]agent-*.jsonl) end with
 	// it. Left to the sweep they queue behind sweepChunk, which a subagent-heavy day outruns.
 	for sid, s := range entries(filepath.Join(strings.TrimSuffix(in.TranscriptPath, ".jsonl"), "subagents")) {
-		if !shipOne(server, sid, s.path) && !sessionAlreadyShipped(sid, s) {
+		if ok, _ := shipOne(server, sid, s.path); !ok && !sessionAlreadyShipped(sid, s) {
 			return // excluded with its parent, or the server refused: the sweep retries the rest
 		}
 	}
@@ -496,6 +496,33 @@ func sessionAlreadyShipped(sid string, s session) bool {
 	return fi.Size() <= last
 }
 
+// refreshRetention polls what the server wants and caches its retention window, so SessionEnd honours
+// it without a fetch and a paused machine learns when the window comes down again.
+func refreshRetention(server string, cfg *config) (*clientConfig, bool) {
+	cc, polled := fetchClientConfig(server)
+	if polled && cc.ArchiveDays != cfg.ServerArchiveDays {
+		cfg.ServerArchiveDays = cc.ArchiveDays
+		if err := saveConfig(configPath(), cfg); err != nil {
+			log.Printf("ship: could not record the server's retention window: %v", err)
+		}
+	}
+	return cc, polled
+}
+
+// sweepSince is the consent floor: zero when history ships, else the instant older transcripts stay
+// here. ok is false for a corrupt stamp, which must not be read as "ship everything".
+func sweepSince(cfg *config) (time.Time, bool) {
+	if cfg.SweepFrom == "" {
+		return time.Time{}, true
+	}
+	t, err := time.Parse(time.RFC3339, cfg.SweepFrom)
+	if err != nil {
+		log.Printf("ship: unreadable sweep_from %q — sweeping nothing (re-run 'csa-client setup')", cfg.SweepFrom)
+		return time.Time{}, false
+	}
+	return t, true
+}
+
 // runSweep is the catch-up path: SessionEnd never fires for a CRASHED session, so those
 // transcripts would sit on disk forever (this is the gap that kept the watcher daemon alive).
 // Wired as a SessionStart hook by `setup`, it re-checks transcripts against their markers and ships
@@ -516,14 +543,9 @@ func runSweep(stdin io.Reader) {
 	if err != nil {
 		return
 	}
-	var since time.Time
-	if cfg.SweepFrom != "" {
-		if t, err := time.Parse(time.RFC3339, cfg.SweepFrom); err == nil {
-			since = t
-		} else {
-			log.Printf("ship: unreadable sweep_from %q — sweeping nothing (re-run 'csa-client setup')", cfg.SweepFrom)
-			return // a corrupt stamp must not be read as "ship everything"
-		}
+	since, ok := sweepSince(cfg)
+	if !ok {
+		return
 	}
 	// Ask the server what it wants: the retention it now enforces, and any history it is asking for.
 	// Best-effort — no answer means no instructions, and the sweep proceeds exactly as it always did.
@@ -531,13 +553,7 @@ func runSweep(stdin io.Reader) {
 	// This runs BEFORE the retention gate on purpose. It is the only thing that refreshes the cached
 	// window, so a machine that is currently paused must still get here; otherwise lowering retention
 	// on the server could never un-pause anyone.
-	cc, polled := fetchClientConfig(server)
-	if polled && cc.ArchiveDays != cfg.ServerArchiveDays {
-		cfg.ServerArchiveDays = cc.ArchiveDays // cached so SessionEnd honours it without a fetch
-		if err := saveConfig(configPath(), cfg); err != nil {
-			log.Printf("ship: could not record the server's retention window: %v", err)
-		}
-	}
+	cc, polled := refreshRetention(server, cfg)
 	if retentionPaused(cfg) {
 		return // nothing ships, and no directive is acted on, under terms this person never accepted
 	}
@@ -579,7 +595,7 @@ func runSweep(stdin io.Reader) {
 			excluded++ // counted, not logged: one line each would be the whole disk budget
 			continue
 		}
-		if shipOne(server, sid, s.path) {
+		if ok, _ := shipOne(server, sid, s.path); ok {
 			shipped++
 		} else if !sessionAlreadyShipped(sid, s) {
 			failed++ // a real transport/server failure, not "already sent" or "excluded"
