@@ -81,6 +81,27 @@ model credentials, uploading existing sessions, changing project-sharing scope, 
 No registry access, or you want Bedrock/Vertex? See [the quickstart](docs/quickstart.md) to build the image from
 source, [Kubernetes](docs/public-release/install-kubernetes.md), or [the offline bundle](docs/public-release/bundle.md).
 
+### Claude Desktop and claude.ai
+
+Pick the route that matches how you work. Both send to your own CSA server.
+
+| You work in | Route | Steps |
+|---|---|---|
+| Claude Code, Desktop's Code tab, Cowork | the binary | `curl -sSL <your-csa>/install \| sh`, then `csa-client cowork pick` to choose which Claude accounts' Cowork sessions to send |
+| Claude chat (Desktop or claude.ai, paid plans) | the chat plugin | the four steps below |
+
+1. On your CSA site, open **Connect a machine** and click **Download Chat plugin**. The zip is yours alone: it
+   carries your server's address and your login.
+2. In Claude, open **Plugins**, then **Add**, then **Upload plugin**, and pick the zip.
+3. In **Settings**, **Capabilities**, add your CSA server's domain to the allowed domains.
+4. Start a new chat. Type `/csa:send-session` to send it.
+
+<p align="center">
+  <img src="docs/assets/readme/chat-send-session.png" alt="A Claude chat: /send-session runs the CSA plugin and prints the session id with ok=true" width="760">
+</p>
+
+Nothing leaves a chat until you type the command, and secrets are stripped first.
+
 ## How it works
 
 ```text
@@ -106,7 +127,8 @@ The laptop holds no model, key or database. Details: [architecture](docs/archite
 
 ## Status
 
-Early and moving. Claude Code is the supported source today, including Claude Desktop's Code tab and Cowork; Codex, Cursor and GitHub Copilot are not supported
+Early and moving. Claude Code is the supported source today, including Claude Desktop's Code tab, Cowork and Claude
+chat on paid plans; Codex, Cursor and GitHub Copilot are not supported
 yet. It is built for one team on one server: a single container with SQLite on one volume, no managed cloud.
 Sign-in works through OpenID Connect (Okta, Entra, Keycloak, Google Workspace) or invite links. Next up is
 better handling of facts that later turn out to be superseded

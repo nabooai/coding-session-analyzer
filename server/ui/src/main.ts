@@ -7,7 +7,7 @@ import { splitServed } from "./entities";
 import { LABEL_TEXT, RECALL_FILTERS, RECALL_LINE, RECALL_SOURCE, REUSED_TILE, foldSameClaim, labelText, recallLogLine, reuseClaim, seenLine } from "./memory";
 import { initialOf, teamCard } from "./taxonomy";
 import { INVITE, SERVICE, inviteError, inviteLine, machineLabel, serviceTokenError, servicePaste, teamCountLine, teamCounts, teamPeople, waiting, type TeamPerson } from "./team";
-import { ASSETS, CONNECT, FIRST_RUN, firstRunSteps, installLine, invitePaste, macSteps, machineLine, modelReady, parseChecksums, setupLine, versionLine, winSetupLine } from "./connect";
+import { ASSETS, CONNECT, FIRST_RUN, chatSteps, firstRunSteps, installLine, invitePaste, macSteps, machineLine, modelReady, parseChecksums, setupLine, versionLine, winSetupLine } from "./connect";
 import { DEMO, DEMO_METRICS, DEMO_RULE, HERO, META, NAV, PILLARS, type Pillar, REQUEST, SIGNIN, STORED, SUCCESS, validRequest } from "./landing";
 import { GraphView, cssColors, type GNode } from "./graph";
 import { fmtCost, fmtCount, fmtDur, GRAPH_WINDOWS, graphWindow, PROD_TIP, SESSION_COST, SESSION_COST_DEF, shortDate, windowLabel } from "./sessions";
@@ -51,6 +51,7 @@ import {
   type RecallFilter,
   type NewInvite,
   getChecksums,
+  getChatPlugin,
   getMachines,
   type Machine,
   setMemberRole,
@@ -1698,6 +1699,37 @@ function connectInstall(base: string): HTMLElement {
   return sec;
 }
 
+// Claude chat has no machine to install on: the server builds a plugin that carries this person's login.
+function connectChat(base: string): HTMLElement {
+  const sec = el("section", { class: "admin-section" }, el("h3", {}, CONNECT.chatHead));
+  if (!base) {
+    sec.append(el("p", { class: "hint" }, CONNECT.noBase));
+    return sec;
+  }
+  const status = el("p", { class: "hint" });
+  const go = el("button", { class: "btn-primary", type: "button" }, CONNECT.chatButton) as HTMLButtonElement;
+  go.addEventListener("click", async () => {
+    go.disabled = true;
+    status.textContent = CONNECT.chatBusy;
+    try {
+      const { name, zip } = await getChatPlugin();
+      const a = el("a", { href: URL.createObjectURL(zip), download: name }) as HTMLAnchorElement;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+      status.textContent = "";
+    } catch (err) {
+      if (err instanceof AuthError) return renderLogin(err.message);
+      status.textContent = CONNECT.chatFailed;
+    } finally {
+      go.disabled = false;
+    }
+  });
+  const steps = el("ol", {});
+  for (const line of chatSteps(base)) steps.append(el("li", {}, line));
+  sec.append(el("p", { class: "hint" }, CONNECT.chatNote), go, status, steps, el("p", { class: "hint" }, CONNECT.chatWarn));
+  return sec;
+}
+
 // What the client sends, before anyone downloads it. The authorize page carries the same notice, but
 // it needs a nonce from `setup` to reach, so a reviewer would have had to run the binary to find out
 // what running the binary does.
@@ -1782,6 +1814,7 @@ async function renderConnect(): Promise<void> {
   view(el("main", { class: "connect" },
     head,
     connectInstall(base),
+    connectChat(base),
     connectMachines(machines),
     connectCollects(),
     connectDownloads(base, parseChecksums(sums)),

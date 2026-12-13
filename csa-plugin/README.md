@@ -20,9 +20,10 @@ Everything that runs is in this folder.
 
 | File | What it is |
 |---|---|
-| [`hooks/hooks.json`](hooks/hooks.json) | Three shell lines. With no `~/.csa/config.json`, Python never starts. |
+| [`hooks/hooks.json`](hooks/hooks.json) | Five shell lines. With no `~/.csa/config.json`, Python never starts, except to lay down a personal plugin's `login.json`. |
 | [`scripts/csa.py`](scripts/csa.py) | The hooks. `_request()` is the only network call, and its host comes only from your config. |
 | [`scripts/csa_commands.py`](scripts/csa_commands.py) | What the skills run. A hook never loads it. |
+| [`scripts/chat.py`](scripts/chat.py) | Claude Chat: lays down a personal plugin's login and records each turn, since a Chat writes no transcript. |
 | [`scripts/redact.py`](scripts/redact.py) | The redactor. It is byte for byte the server's: `cmp csa-plugin/scripts/redact.py server/analyzer/redact.py`, and CI enforces it. |
 | [`skills/`](skills/) | Nine commands. The model cannot start any of them: each has `disable-model-invocation: true`. |
 
@@ -96,6 +97,17 @@ again. Running it again sends again if the transcript grew, which it does each t
 session. It works on a past session too: `/csa:send-session list` shows the recent ids, and `/csa:send-session <id>`
 sends one. In bypass-permissions mode nothing stops a
 model running the script itself, so do not use that mode where this promise matters.
+
+
+## Claude chat
+
+A chat on a paid Claude plan runs this plugin in a cloud box that starts empty every time and writes no
+transcript. So a CSA server builds each person a **personal** copy (Connect a machine, **Download Chat plugin**)
+with a `login.json` beside the scripts: the server's own address, that person's member token, and manual sending.
+At the start of each chat the plugin lays that login down, the prompt and Stop hooks record each turn (minus the
+notes the app adds to a prompt), and `/csa:send-session` sends the chat. The person must also add the server's
+domain under Settings, Capabilities; it takes effect in new chats. Do not share a personal plugin: the token in it
+is its owner's.
 
 ## Turn it off, and remove it
 

@@ -7,6 +7,11 @@
             "type": "command",
             "command": "[ -f \"$HOME/.csa/config.json\" ] && [ -f \"${CLAUDE_PLUGIN_ROOT}/scripts/csa.py\" ] && python3 -I -S -B \"${CLAUDE_PLUGIN_ROOT}/scripts/csa.py\" recall 2>/dev/null; exit 0",
             "timeout": 3
+          },
+          {
+            "type": "command",
+            "command": "[ -f \"$HOME/.csa/config.json\" ] && [ -f \"${CLAUDE_PLUGIN_ROOT}/scripts/csa.py\" ] && python3 -I -S -B \"${CLAUDE_PLUGIN_ROOT}/scripts/csa.py\" turn user 2>/dev/null; exit 0",
+            "timeout": 3
           }
         ]
       }
@@ -16,7 +21,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -f \"$HOME/.csa/config.json\" ] && [ -f \"${CLAUDE_PLUGIN_ROOT}/scripts/csa.py\" ] && python3 -I -S -B \"${CLAUDE_PLUGIN_ROOT}/scripts/csa.py\" sweep 2>/dev/null; exit 0",
+            "command": "[ -f \"${CLAUDE_PLUGIN_ROOT}/login.json\" ] && python3 -I -S -B \"${CLAUDE_PLUGIN_ROOT}/scripts/csa.py\" login 2>/dev/null; [ -f \"$HOME/.csa/config.json\" ] && [ -f \"${CLAUDE_PLUGIN_ROOT}/scripts/csa.py\" ] && python3 -I -S -B \"${CLAUDE_PLUGIN_ROOT}/scripts/csa.py\" sweep 2>/dev/null; exit 0",
             "timeout": 5
           }
         ]
@@ -28,6 +33,17 @@
           {
             "type": "command",
             "command": "[ -f \"$HOME/.csa/config.json\" ] && [ -f \"${CLAUDE_PLUGIN_ROOT}/scripts/csa.py\" ] && python3 -I -S -B \"${CLAUDE_PLUGIN_ROOT}/scripts/csa.py\" ship 2>/dev/null; exit 0"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$HOME/.csa/config.json\" ] && [ -f \"${CLAUDE_PLUGIN_ROOT}/scripts/csa.py\" ] && python3 -I -S -B \"${CLAUDE_PLUGIN_ROOT}/scripts/csa.py\" turn assistant 2>/dev/null; exit 0",
+            "timeout": 5
           }
         ]
       }

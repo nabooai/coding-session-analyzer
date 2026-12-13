@@ -786,10 +786,11 @@ def set_role(email, org_id, role, con=None):
     if not who:
         raise ValueError("set_role requires the member's email")
     tokens = list_tokens(oid, con=con)
-    # Never a typed-email sign-in (`web`, an unverified self-assertion) or a service token (a stolen
-    # session could mint one and promote it into a lasting admin credential).
-    mine = [t for t in tokens if (t["email"] or "").lower() == who and t["active"] and t["hostname"] != "web"
-            and not t["service"]]
+    # Never a typed-email sign-in (`web`, an unverified self-assertion), a service token (a stolen
+    # session could mint one and promote it into a lasting admin credential) or a Chat plugin's token
+    # (it sits in a file the model in that chat can read).
+    mine = [t for t in tokens if (t["email"] or "").lower() == who and t["active"]
+            and t["hostname"] not in ("web", CHAT_HOSTNAME) and not t["service"]]
     if not mine:
         return 0
     if role == "member" and any(is_mutating_admin(t) for t in mine) \
@@ -831,6 +832,7 @@ def has_invite(org_id, con=None):
 
 
 BROWSER_HOSTNAMES = ("web", "web-sso")                  # what cliauth.web_login records for a dashboard sign-in
+CHAT_HOSTNAME = "claude-chat"                           # a personal Chat plugin's token: always a member
 
 
 def is_mutating_admin(t):

@@ -1,8 +1,8 @@
 """The CSA plugin's client for Claude Code. Stdlib only, Python 3.9 or newer, this file plus csa_commands.py and redact.py.
 
-Hooks run `csa.py recall|ship|sweep`; the skills run the commands in csa_commands.py. The only network
-call is _request(), and its host comes only from ~/.csa/config.json. Nothing here updates itself or downloads
-anything. Hook stdout is the hook protocol: recall prints one JSON object or nothing, ship and sweep
+Hooks run `csa.py recall|ship|sweep|turn|login` (turn and login live in chat.py); the skills run the commands
+in csa_commands.py. The only network call is _request(), and its host comes only from ~/.csa/config.json.
+Nothing here updates itself or downloads anything. Hook stdout is the hook protocol: recall prints one JSON object or nothing, the rest
 print nothing.
 """
 import json
@@ -778,6 +778,10 @@ def main(argv):
         hook_ship()
     elif cmd == "sweep":
         hook_sweep()
+    elif cmd in ("turn", "login"):
+        sys.path.append(HERE)
+        import chat
+        chat.main(argv)
     elif cmd == "_ship" and len(argv) == 3:
         child_ship(argv[1], argv[2])
     elif cmd == "_sweep" and len(argv) == 2:

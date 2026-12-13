@@ -962,6 +962,15 @@ export interface Machine {
   last_used_at: string | null;
 }
 
+/** POST /api/chat-plugin: the signed-in person's own plugin zip, and the file name the server gave it. */
+export async function getChatPlugin(): Promise<{ name: string; zip: Blob }> {
+  const res = await fetch("/api/chat-plugin", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  if (res.status === 401) throw new AuthError();
+  if (!res.ok) throw new Error(`chat plugin: HTTP ${res.status}`);
+  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "csa-chat.zip";
+  return { name, zip: await res.blob() };
+}
+
 export async function getMachines(): Promise<Machine[]> {
   return (await getJSON<{ machines: Machine[] }>("/api/machines")).machines;
 }

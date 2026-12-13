@@ -39,6 +39,7 @@ RUN uv sync --frozen --no-cache
 COPY --chown=10001:10001 server/ .
 COPY --from=ui --chown=10001:10001 /ui/dist ./ui/dist
 COPY --from=client /dist ./client-dist
+COPY --chown=10001:10001 csa-plugin/ /csa-plugin/
 ARG CSA_VERSION=dev
 LABEL org.opencontainers.image.version=$CSA_VERSION
 RUN echo "$CSA_VERSION" > /app/VERSION
