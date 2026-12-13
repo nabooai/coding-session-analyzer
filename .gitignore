@@ -17,5 +17,7 @@ server/client-dist/
 .security-audit-private/
 security/private-dictionary.txt
 worklog.md
+# local stills from docs/assets/readme/how-it-works/render.mjs --at
+docs/assets/readme/how-it-works/shots/
 # throwaway dbs alembic.ini builds for autogenerate and check
 server/build/

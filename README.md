@@ -24,8 +24,13 @@ Your team's finished coding sessions become searchable, evidence-backed facts, r
 </p>
 
 <p align="center">
-  <img src="docs/assets/readme/discover.png" alt="CSA search: a query for &quot;rate limit&quot; returns decisions from teammates' sessions, each with its quote, author and project (synthetic data)" width="760">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/how-it-works-dark.gif">
+    <img src="docs/assets/readme/how-it-works-light.gif" width="1080" alt="Four stages, left to right. Mara Okafor's Claude Code session on the billing project streams in, and the repro key is replaced on the laptop with [REDACTED:openai_key]. Extraction lifts a decision, a gotcha, ticket BILL-418, service billing-api, and file api/retry.py. Those land in SQLite as FTS5 docs rows and a relations graph: api/retry.py references BILL-418, which fixes billing-api. Jules Renner later calls ask: why does billing-api retry 429s. The reply shows an FTS5 keyword hit on the decision and the one-hop fixes relation, citing Mara's session. Illustrative.">
+  </picture>
 </p>
+
+<p align="center"><sub>Illustrative. A session is redacted on the laptop, mined into facts and entities, indexed in SQLite, and found later by keyword or by relation.</sub></p>
 
 ## Why
 
@@ -92,6 +97,10 @@ source, [Kubernetes](docs/public-release/install-kubernetes.md), or [the offline
 ```
 
 The laptop holds no model, key or database. Details: [architecture](docs/architecture.md).
+
+<p align="center">
+  <img src="docs/assets/readme/discover.png" alt="CSA search: a query for &quot;rate limit&quot; returns decisions from teammates' sessions, each with its quote, author and project (synthetic data)" width="760">
+</p>
 
 ## Self-hosted and private
 

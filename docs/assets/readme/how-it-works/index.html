@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>CSA · how it works</title>
+<script>
+(function () {
+  var t = new URLSearchParams(location.search).get("theme");
+  if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t);
+})();
+</script>
+<style>
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 400; src: url("../../../../server/ui/public/fonts/inter-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 500; src: url("../../../../server/ui/public/fonts/inter-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 600; src: url("../../../../server/ui/public/fonts/inter-latin-600-normal.woff2") format("woff2"); }
+
+:root {
+  color-scheme: light;
+  --paper: #f8f5ee;
+  --card: #fffdf8;
+  --line: #e4dfd3;
+  --line-soft: #ece8dd;
+  --muted: #726d62;
+  --ink: #1b1d22;
+  --accent-soft: #e9e6de;
+  --edge: #cfc9bd;
+  --n-decision: #5aa46a;
+  --n-gotcha: #ef8a3f;
+  --warn: #9a6d12;
+  --sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #1b1a17;
+  --card: #23221e;
+  --line: #37352f;
+  --line-soft: #2e2c27;
+  --muted: #a59e90;
+  --ink: #ece7db;
+  --accent-soft: #33312c;
+  --edge: #4a4740;
+  --warn: #d3a54a;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #1b1a17;
+    --card: #23221e;
+    --line: #37352f;
+    --line-soft: #2e2c27;
+    --muted: #a59e90;
+    --ink: #ece7db;
+    --accent-soft: #33312c;
+    --edge: #4a4740;
+    --warn: #d3a54a;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; width: 1080px; height: 392px; overflow: hidden; background: var(--paper); }
+body {
+  color: var(--ink);
+  font: 400 14px/1.4 var(--sans);
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+}
+.board {
+  height: 392px;
+  padding: 14px 16px 14px;
+  display: grid;
+  grid-template-columns: 1fr 18px 1fr 18px 1fr 18px 1fr;
+  grid-template-rows: auto 1fr;
+  column-gap: 0;
+  row-gap: 8px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.stage { grid-row: 1; min-width: 0; }
+.stage:nth-child(1) { grid-column: 1; }
+.stage:nth-child(3) { grid-column: 3; }
+.stage:nth-child(5) { grid-column: 5; }
+.stage:nth-child(7) { grid-column: 7; }
+.join { grid-row: 1; display: flex; align-items: flex-start; justify-content: center; padding-top: 4px; color: var(--muted); }
+#j0 { grid-column: 2; }
+#j1 { grid-column: 4; }
+#j2 { grid-column: 6; }
+.stage-name { font-size: 13px; font-weight: 600; letter-spacing: -0.011em; line-height: 1.2; }
+.stage-sub { margin-top: 2px; font-size: 11px; line-height: 1.2; color: var(--muted); font-family: var(--mono); }
+.rule { margin-top: 6px; height: 2px; border-radius: 1px; background: var(--line); position: relative; overflow: hidden; }
+.rule > i { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--ink); }
+
+.card {
+  grid-row: 2;
+  min-width: 0;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 12px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow: hidden;
+}
+#c0 { grid-column: 1; }
+#c1 { grid-column: 3; }
+#c2 { grid-column: 5; }
+#c3 { grid-column: 7; }
+
+.who { font-size: 13px; font-weight: 600; letter-spacing: -0.011em; }
+.meta { margin-top: 2px; font-size: 12px; color: var(--muted); }
+.block { margin-top: 11px; }
+.role { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+.line { font-size: 13px; line-height: 1.35; letter-spacing: -0.006em; }
+.swap { display: grid; margin-top: 1px; }
+.swap > span { grid-area: 1 / 1; font-family: var(--mono); font-size: 12px; line-height: 1.45; white-space: nowrap; }
+.swap .red { color: var(--warn); }
+.note { margin-top: 3px; font-size: 11px; color: var(--muted); }
+
+.chip { display: flex; gap: 8px; align-items: flex-start; padding: 5px 0; }
+.chip + .chip { box-shadow: inset 0 1px 0 var(--line-soft); }
+.dot { width: 8px; height: 8px; border-radius: 99px; margin-top: 4px; flex: none; background: var(--edge); }
+.dot.sq { border-radius: 2px; }
+.dot.decision { background: var(--n-decision); }
+.dot.gotcha { background: var(--n-gotcha); }
+.chip .body { min-width: 0; }
+.kind { font-family: var(--mono); font-size: 11px; line-height: 1.2; color: var(--muted); }
+.kind.decision { color: var(--n-decision); }
+.kind.gotcha { color: var(--n-gotcha); }
+.claim { font-size: 13px; line-height: 1.3; letter-spacing: -0.006em; }
+
+.kicker { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-bottom: 6px; }
+.kicker.sp { margin-top: 12px; }
+.frow { padding: 5px 7px; margin: 0 -7px; border-radius: 6px; }
+.frow .etype { display: block; font-family: var(--mono); font-size: 11px; line-height: 1.2; margin-bottom: 1px; }
+.frow .etype.decision { color: var(--n-decision); }
+.frow .etype.gotcha { color: var(--n-gotcha); }
+.frow .txt { display: block; font-size: 13px; line-height: 1.3; letter-spacing: -0.006em; }
+.frow.on { background: color-mix(in srgb, var(--n-decision) 18%, var(--card)); }
+
+.gnode { display: flex; align-items: baseline; gap: 8px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--card); position: relative; z-index: 1; }
+.gnode .etype { font-family: var(--mono); font-size: 10px; color: var(--muted); width: 46px; flex: none; }
+.gnode .id { font-family: var(--mono); font-size: 12px; letter-spacing: -0.02em; }
+.gnode.on { border-color: var(--ink); }
+.gedge { display: flex; align-items: center; gap: 8px; height: 16px; margin: -4px 0 -4px 20px; color: var(--muted); position: relative; z-index: 0; }
+.gedge i { width: 1px; align-self: stretch; background: var(--edge); flex: none; position: relative; }
+.gedge i > b { position: absolute; left: 0; top: 0; width: 1px; background: var(--ink); height: 0; }
+.gedge em { font-style: normal; font-family: var(--mono); font-size: 10px; }
+
+.ask { display: flex; flex-direction: column; gap: 3px; padding: 8px 9px; border-radius: 8px; background: var(--accent-soft); }
+.ask .tool { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.ask .q { font-size: 13.5px; font-weight: 500; letter-spacing: -0.011em; line-height: 1.35; }
+.hop { display: flex; align-items: center; gap: 6px; min-height: 26px; }
+.hop .node { font-family: var(--mono); font-size: 11.5px; padding: 3px 7px; border: 1px solid var(--line); border-radius: 7px; letter-spacing: -0.02em; }
+.hop.on .node { border-color: var(--ink); }
+.hop .link { display: flex; align-items: center; gap: 4px; color: var(--muted); flex: 1; min-width: 0; }
+.hop .link i { height: 1px; background: var(--edge); flex: 1; position: relative; }
+.hop .link i > b { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--ink); }
+.hop .link em { font-style: normal; font-family: var(--mono); font-size: 10px; flex: none; }
+.cite { margin-top: auto; padding-top: 8px; }
+.quote { margin-top: 3px; padding-left: 8px; border-left: 2px solid var(--n-decision); font-size: 12.5px; line-height: 1.35; letter-spacing: -0.006em; }
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="stage"><div class="stage-name">Coding session</div><div class="stage-sub">Claude Code</div><div class="rule"><i id="r0"></i></div></div>
+  <div class="join" id="j0" aria-hidden="true"><svg width="14" height="8" viewBox="0 0 14 8" fill="none"><path d="M0 4h12M9 1l4 3-4 3" stroke="currentColor" stroke-width="1"/></svg></div>
+  <div class="stage"><div class="stage-name">Extract entities</div><div class="stage-sub">facts · entities</div><div class="rule"><i id="r1"></i></div></div>
+  <div class="join" id="j1" aria-hidden="true"><svg width="14" height="8" viewBox="0 0 14 8" fill="none"><path d="M0 4h12M9 1l4 3-4 3" stroke="currentColor" stroke-width="1"/></svg></div>
+  <div class="stage"><div class="stage-name">Index data</div><div class="stage-sub">FTS5 · relations</div><div class="rule"><i id="r2"></i></div></div>
+  <div class="join" id="j2" aria-hidden="true"><svg width="14" height="8" viewBox="0 0 14 8" fill="none"><path d="M0 4h12M9 1l4 3-4 3" stroke="currentColor" stroke-width="1"/></svg></div>
+  <div class="stage"><div class="stage-name">Find fact</div><div class="stage-sub">FTS5 · graph</div><div class="rule"><i id="r3"></i></div></div>
+
+  <section class="card" id="c0">
+    <div id="s-who" class="who">Mara Okafor</div>
+    <div id="s-meta" class="meta">billing · Claude Code</div>
+    <div class="block" id="s-you">
+      <div class="role">You</div>
+      <div class="line" id="s-429">billing-api returns 429.</div>
+      <div class="line" id="s-keylabel">Repro key</div>
+      <div class="swap" id="s-swap">
+        <span class="raw" id="s-raw"></span>
+        <span class="red" id="s-red">[REDACTED:openai_key]</span>
+      </div>
+      <div class="note" id="s-note">redacted before upload</div>
+    </div>
+    <div class="block" id="s-claude">
+      <div class="role">Claude</div>
+      <div class="line" id="s-token">Counted per token, not per IP.</div>
+      <div class="line" id="s-file">Patched api/retry.py.</div>
+      <div class="line" id="s-bill">BILL-418: retry with jitter, cap at 3.</div>
+    </div>
+  </section>
+
+  <section class="card" id="c1">
+    <div class="chip" id="e-dec"><i class="dot decision"></i><div class="body"><div class="kind decision">decision</div><div class="claim">Retry 429s with jitter, cap at 3.</div></div></div>
+    <div class="chip" id="e-got"><i class="dot gotcha"></i><div class="body"><div class="kind gotcha">gotcha</div><div class="claim">Counted per token, not per IP.</div></div></div>
+    <div class="chip" id="e-ticket"><i class="dot sq"></i><div class="body"><div class="kind">ticket</div><div class="claim">BILL-418</div></div></div>
+    <div class="chip" id="e-svc"><i class="dot sq"></i><div class="body"><div class="kind">service</div><div class="claim">billing-api</div></div></div>
+    <div class="chip" id="e-file"><i class="dot sq"></i><div class="body"><div class="kind">file</div><div class="claim">api/retry.py</div></div></div>
+  </section>
+
+  <section class="card" id="c2">
+    <div id="i-k1" class="kicker">docs · FTS5</div>
+    <div class="frow" id="i-d"><span class="etype decision">decision</span><span class="txt">Retry 429s with jitter, cap at 3.</span></div>
+    <div class="frow" id="i-g"><span class="etype gotcha">gotcha</span><span class="txt">Counted per token, not per IP.</span></div>
+    <div id="i-k2" class="kicker sp">relations</div>
+    <div class="gnode" id="n1"><span class="etype">file</span><span class="id">api/retry.py</span></div>
+    <div class="gedge" id="ge1"><i><b id="ge1b"></b></i><em>references</em></div>
+    <div class="gnode" id="n2"><span class="etype">ticket</span><span class="id">BILL-418</span></div>
+    <div class="gedge" id="ge2"><i><b id="ge2b"></b></i><em>fixes</em></div>
+    <div class="gnode" id="n3"><span class="etype">service</span><span class="id">billing-api</span></div>
+  </section>
+
+  <section class="card" id="c3">
+    <div id="f-who" class="kicker">Jules Renner</div>
+    <div class="ask" id="f-ask"><span class="tool">ask</span><span class="q">why does billing-api retry 429s?</span></div>
+    <div id="f-k1" class="kicker sp">FTS5 · BM25</div>
+    <div class="frow" id="f-hit"><span class="etype decision">decision</span><span class="txt">Retry 429s with jitter, cap at 3.</span></div>
+    <div id="f-k2" class="kicker sp">graph · 1-hop</div>
+    <div class="hop" id="f-hop">
+      <span class="node">BILL-418</span>
+      <span class="link"><i><b id="f-hopb"></b></i><em>fixes</em></span>
+      <span class="node">billing-api</span>
+    </div>
+    <div class="cite" id="f-cite">
+      <div class="kicker">billing · Mara Okafor</div>
+      <div class="quote">"retry with jitter, cap at 3."</div>
+    </div>
+  </section>
+</div>
+<script>
+/* Timeline is the source of truth. t=0 and t>=SETTLE are the same finished frame, so the loop joins there. */
+var DURATION = 10000;
+var HOLD = 1000;
+var FADE_END = 1160;
+var SETTLE = 9050;
+var AT = {
+  who: 1550, meta: 1550, you: 1750, l429: 1980, key: 2260, red: 2780, note: 2920,
+  claude: 3180, token: 3420, file: 3660, bill: 3900,
+  dec: 4250, got: 4500, ticket: 4750, svc: 5000, efile: 5250,
+  fts1: 5700, fts2: 5960, n1: 6280, e1: 6500, n2: 6720, e2: 6940, n3: 7160,
+  fwho: 7520, ask: 7700, fk1: 8080, hit: 8080, fk2: 8480, hop: 8480, cite: 8780
+};
+var STAGE_AT = [1500, 4180, 5580, 7420];
+
+function smooth(t, a, b) {
+  if (t <= a) return 0;
+  if (t >= b) return 1;
+  var x = (t - a) / (b - a);
+  return x * x * (3 - 2 * x);
+}
+function phase(t) {
+  if (t < HOLD || t >= SETTLE) return "full";
+  if (t < FADE_END) return "fade";
+  return "build";
+}
+function fadeK(t) {
+  return 1 - smooth(t, HOLD, FADE_END);
+}
+function snap(v) { return v >= 0.5 ? 1 : 0; }
+function appear(t, at, dur) {
+  var p = phase(t);
+  if (p === "full") return 1;
+  if (p === "fade") return snap(fadeK(t));
+  return snap(smooth(t, at, at + (dur || 180)));
+}
+var cur = "full";
+function show(el, v, dy) {
+  if (!el) return;
+  var hide = cur === "build" && v < 0.03;
+  el.style.display = hide ? "none" : "";
+  el.style.opacity = hide ? "0" : String(v);
+  el.style.transform = hide ? "" : "translateY(" + ((1 - v) * (dy || 0)).toFixed(2) + "px)";
+}
+function ruleW(t, i) {
+  var p = phase(t);
+  if (p === "full") return 1;
+  if (p === "fade") return snap(fadeK(t));
+  if (t < STAGE_AT[i]) return 0;
+  return smooth(t, STAGE_AT[i], STAGE_AT[i] + 320);
+}
+function edgeGrow(t, at) {
+  var p = phase(t);
+  if (p === "full") return 1;
+  if (p === "fade") return fadeK(t);
+  return smooth(t, at, at + 280);
+}
+
+var rawKey = ["sk-", "demo", "\u2026"].join("");
+document.getElementById("s-raw").textContent = rawKey;
+
+function seek(ms) {
+  var t = ((ms % DURATION) + DURATION) % DURATION;
+  cur = phase(t);
+  var bits = [
+    ["s-who", AT.who, 4], ["s-meta", AT.meta, 4],
+    ["s-you", AT.you, 5], ["s-429", AT.l429, 4], ["s-keylabel", AT.key, 4],
+    ["s-note", AT.note, 3],
+    ["s-claude", AT.claude, 5], ["s-token", AT.token, 4], ["s-file", AT.file, 4], ["s-bill", AT.bill, 4],
+    ["e-dec", AT.dec, 5], ["e-got", AT.got, 5], ["e-ticket", AT.ticket, 5], ["e-svc", AT.svc, 5], ["e-file", AT.efile, 5],
+    ["i-k1", AT.fts1, 3], ["i-d", AT.fts1, 4], ["i-g", AT.fts2, 4],
+    ["i-k2", AT.n1, 3], ["n1", AT.n1, 4], ["ge1", AT.e1, 3], ["n2", AT.n2, 4], ["ge2", AT.e2, 3], ["n3", AT.n3, 4],
+    ["f-who", AT.fwho, 3], ["f-ask", AT.ask, 5],
+    ["f-k1", AT.fk1, 3], ["f-hit", AT.hit, 4],
+    ["f-k2", AT.fk2, 3], ["f-hop", AT.hop, 4],
+    ["f-cite", AT.cite, 4]
+  ];
+  for (var i = 0; i < bits.length; i++) show(document.getElementById(bits[i][0]), appear(t, bits[i][1]), bits[i][2]);
+
+  var raw = appear(t, AT.key, 180) * (1 - appear(t, AT.red, 200));
+  var red = appear(t, AT.red, 220);
+  show(document.getElementById("s-raw"), raw, 0);
+  show(document.getElementById("s-red"), red, 0);
+
+  for (var r = 0; r < 4; r++) document.getElementById("r" + r).style.width = (ruleW(t, r) * 100).toFixed(2) + "%";
+  for (var a = 0; a < 3; a++) {
+    var av = a === 2 ? ruleW(t, 3) : ruleW(t, a + 1);
+    document.getElementById("j" + a).style.color = av > 0.55 ? "var(--ink)" : "var(--muted)";
+    document.getElementById("j" + a).style.opacity = String(0.45 + 0.55 * av);
+  }
+
+  var hit = appear(t, AT.hit, 200);
+  document.getElementById("i-d").classList.toggle("on", hit === 1);
+  document.getElementById("f-hit").classList.toggle("on", hit === 1);
+
+  var g = edgeGrow(t, AT.e2);
+  var hop = appear(t, AT.hop, 280);
+  var hot = Math.max(g > 0.85 ? 1 : 0, hop > 0.7 ? 1 : 0);
+  document.getElementById("n2").classList.toggle("on", hot === 1);
+  document.getElementById("n3").classList.toggle("on", hot === 1);
+  document.getElementById("f-hop").classList.toggle("on", hop > 0.7);
+  document.getElementById("ge1b").style.height = (edgeGrow(t, AT.e1) * 100).toFixed(1) + "%";
+  document.getElementById("ge2b").style.height = (g * 100).toFixed(1) + "%";
+  document.getElementById("f-hopb").style.width = (hop * 100).toFixed(1) + "%";
+}
+
+window.DURATION = DURATION;
+window.seek = seek;
+seek(0);
+</script>
+</body>
+</html>
