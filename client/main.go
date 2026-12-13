@@ -605,12 +605,17 @@ func resolveAuthToken(configured string) string {
 // claudeEmail returns the logged-in Claude Code account email from ~/.claude.json, or "".
 func claudeEmail() string {
 	home, _ := os.UserHomeDir()
+	return claudeEmailAt(filepath.Join(home, ".claude.json"))
+}
+
+// claudeEmailAt returns the logged-in account email from a Claude Code .claude.json, or "".
+func claudeEmailAt(path string) string {
 	var cfg struct {
 		OauthAccount struct {
 			EmailAddress string `json:"emailAddress"`
 		} `json:"oauthAccount"`
 	}
-	if b, err := os.ReadFile(filepath.Join(home, ".claude.json")); err == nil {
+	if b, err := os.ReadFile(path); err == nil {
 		if json.Unmarshal(b, &cfg) == nil {
 			return cfg.OauthAccount.EmailAddress
 		}
@@ -794,6 +799,7 @@ Connect this machine
 Choose what ships
   only [GLOB]      index ONLY matching project folders. 'only pick' chooses from a list.
   ignore [GLOB]    never ship matching project folders.
+  cowork           whose Claude Desktop Cowork sessions ship. 'cowork pick' chooses the accounts.
   redact           show the redaction level. 'redact set <secrets|privacy|strict>' changes it,
                    'redact check [--mode M] [--file F]' previews it.
   forget ID...     delete shipped sessions and their facts from the server.
@@ -810,6 +816,7 @@ Run by Claude Code or the system (you rarely type these)
   hook             UserPromptSubmit hook: ambient recall. 'hook off' removes every CSA hook.
   ship             SessionEnd hook: ship the session that just ended.
   ship --sweep     SessionStart hook: ship sessions whose SessionEnd never fired.
+  ship --cowork    launchd, every 10 minutes: ship idle Cowork sessions of the chosen accounts.
   (no command)     the watcher, for 'init --install' machines.
   install          start the watcher at login.
 
@@ -858,7 +865,16 @@ func main() {
 			runTeam()
 		case "hook":
 			runHook(os.Args[2:])
+		case "cowork":
+			runCowork(os.Args[2:])
 		case "ship":
+			if len(os.Args) > 2 && os.Args[2] == "--cowork" { // launchd's job, not a hook: nothing waits on it
+				runCoworkShip()
+				if tlsFailed {
+					os.Exit(exitTLS)
+				}
+				return
+			}
 			// `ship` reads a SessionEnd event from stdin; `ship --sweep` (the SessionStart hook)
 			// re-checks every transcript against its marker. Both POST /api/ingest, which can take
 			// minutes server-side, so both hand the work to a background copy and return now — a
@@ -1196,10 +1212,10 @@ func runWatcher() {
 	}
 	// Identity drift: consent was given by a person, not a machine. If the logged-in Claude
 	// account is now a different email, stop shipping until that person re-consents.
-	if live := claudeEmail(); identityDrift(cfg.Identity, live) {
-		gateExit(fmt.Sprintf("Identity changed (%s at consent, %s now) — re-run %s.",
-			cfg.Identity, live, cyan(selfInvocation()+" init")),
-			fmt.Sprintf("identity changed (%s at consent, %s now) — re-run 'csa-client init'", cfg.Identity, live))
+	if live := claudeEmail(); cfg.identityDrift(live) {
+		gateExit(fmt.Sprintf("Claude Code is logged in as %s, not %s. If that account is yours too, run %s while logged in as it.",
+			live, cfg.Identity, cyan(selfInvocation()+" setup")),
+			fmt.Sprintf("identity changed (%s at consent, %s now). Run 'csa-client setup' while logged in as %s if it is yours", cfg.Identity, live, live))
 	}
 	if !strings.Contains(cfg.Identity, "@") {
 		log.Printf("warning: identity %q is an OS-username fallback, not an email — attribution will be weak", cfg.Identity)

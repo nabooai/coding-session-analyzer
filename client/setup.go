@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -249,7 +250,34 @@ For an automated/non-interactive setup, pass --yes:
 		mode = creds.Policy.RedactionMin
 	}
 	fmt.Printf("%s Authorized as %s\n", okMark(), bold(identity))
+
+	live := claudeEmail()
+	claudeAccounts := claudeAccountsAfterSetup(prev, identity, live, func() bool {
+		fmt.Printf("\nClaude Code here is logged in as %s, not %s.\n", bold(live), bold(identity))
+		if *yesF {
+			fmt.Println("Its sessions will not ship. --yes does not answer this: run setup in a terminal to confirm the account is yours.")
+			return false
+		}
+		fmt.Printf(`If it is your account too, its sessions ship as %s. Type "yes" to confirm (anything else keeps them here): `, identity)
+		if ans, _ := readLineEOF(); ans == "yes" {
+			return true
+		}
+		fmt.Printf("Sessions from %s will not ship.\n", live)
+		return false
+	})
 	fmt.Printf("%s Fetched org policy %s\n", okMark(), dim("(redaction floor: "+mode+")"))
+
+	sweepFrom := sweepFloor(*backfillF, prev)
+	coworkHere, _ := coworkAccountCounts(coworkSessions(coworkRoot()))
+	var askCowork func([]string) []string
+	if len(coworkHere) > 0 && !*yesF {
+		askCowork = func(current []string) []string { return pickCoworkAccounts(server, identity, mode, sweepFrom, current) }
+	}
+	coworkAccounts := coworkAccountsAfterSetup(prev, identity, askCowork)
+	if len(coworkHere) > 0 && *yesF {
+		fmt.Printf("Claude Desktop Cowork: %s. --yes does not change that; %s does.\n",
+			coworkChoiceWords(coworkAccounts), cyan(selfInvocation()+" cowork pick"))
+	}
 
 	// ---- COMMIT POINT — the first and only write ----------------------------------------------
 	// Carry forward the previous install's CF-Access creds and delegated mode (an upgrading
@@ -265,11 +293,13 @@ For an automated/non-interactive setup, pass --yes:
 			ArchiveDaysAtConsent: daysOrNone(archiveDays), // what the notice above actually said
 		},
 		ServerArchiveDays: daysOrNone(creds.Policy.ArchiveDays), // the workspace's own, from the claim
+		ClaudeAccounts:    claudeAccounts,
+		CoworkAccounts:    coworkAccounts,
 	}
 	if prev != nil {
 		cfg.CFID, cfg.CFSecret, cfg.Delegated = prev.CFID, prev.CFSecret, prev.Delegated
 	}
-	cfg.SweepFrom = sweepFloor(*backfillF, prev)
+	cfg.SweepFrom = sweepFrom
 	retirePluginCredential(prev)
 	if err := saveConfig(configPath(), cfg); err != nil {
 		fatalf(1, "writing %s: %v", configPath(), err)
@@ -283,6 +313,9 @@ For an automated/non-interactive setup, pass --yes:
 	}
 
 	bin, settings := wireHooks()
+	if len(cfg.CoworkAccounts) > 0 || coworkScheduled() {
+		applyCoworkSchedule(cfg)
+	}
 	mcpRegistered := registerMCP(cfg, h, true)
 	if mcpRegistered {
 		fmt.Printf("%s MCP server \"csa\" registered with Claude Code\n", okMark())
@@ -292,6 +325,32 @@ For an automated/non-interactive setup, pass --yes:
 	fmt.Printf("\n%s All set — csa-client is connected to %s.\n", okMark(), cyan(server))
 	fmt.Printf("  %s\n", dim("Scope what gets indexed:  csa-client only pick"))
 	fmt.Printf("  %s\n", dim("Undo everything:          csa-client uninstall"))
+}
+
+// claudeAccountsAfterSetup: the confirmed Claude logins a re-run keeps (only while the identity is
+// unchanged), plus the live login when it is a different email and confirm says it is this person's.
+func claudeAccountsAfterSetup(prev *config, identity, live string, confirm func() bool) []string {
+	var accounts []string
+	if prev != nil && prev.Identity == identity {
+		accounts = slices.Clone(prev.ClaudeAccounts)
+	}
+	if strings.Contains(live, "@") && live != identity && !slices.Contains(accounts, live) && confirm() {
+		accounts = append(accounts, live)
+	}
+	return accounts
+}
+
+// coworkAccountsAfterSetup: the picked Cowork accounts a re-run keeps (only while the identity is
+// unchanged), replaced by ask's answer when there is one to ask.
+func coworkAccountsAfterSetup(prev *config, identity string, ask func([]string) []string) []string {
+	var accounts []string
+	if prev != nil && prev.Identity == identity {
+		accounts = prev.CoworkAccounts
+	}
+	if ask != nil {
+		accounts = ask(accounts)
+	}
+	return accounts
 }
 
 // sweepFloor is the sweep_from a consent writes: "" when history ships, else the instant
@@ -346,6 +405,9 @@ func printSetupPaths(bin, settings string, mcpRegistered bool) {
 	fmt.Printf("\n%s\n", bold("Everything this wrote:"))
 	for _, p := range []string{configPath(), bin, settings} {
 		fmt.Printf("  %s\n", cyan(p))
+	}
+	if coworkScheduled() {
+		fmt.Printf("  %s %s\n", cyan(coworkPlistPath(home)), dim("(ships Cowork sessions every 10 minutes)"))
 	}
 	fmt.Printf("  %s %s\n", cyan(filepath.Join(filepath.Dir(configPath()), "shipped")),
 		dim("(created as sessions ship — one marker per session)"))

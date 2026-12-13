@@ -11,7 +11,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, unquote, quote, parse_qs
 
-from sqlalchemy import and_, column, delete, distinct, exists, func, insert, literal, literal_column, or_, select, text
+from sqlalchemy import and_, column, delete, distinct, exists, func, insert, literal, literal_column, or_, select, table, text
 
 from analyzer import store, ingest, redact, search, route, auth, llm, queue, improve, entity_types, entity_gate, tenant, tracer
 from analyzer import incremental
@@ -728,12 +728,12 @@ def facts(con, q="", ftype="", label="", owner="", project="", offset=0, limit=5
     if q:                                                # FTS docs -> doc_id 'hc'||rowid -> ref set (see build_fts)
         qs = q.strip()
         fq = search._fts_query(qs)
-        # Joined, not just filtered, so bm25 reaches ORDER BY. Raw text(): `docs` is FTS5, and bm25()
-        # must live in the same query as its MATCH.
-        f = (text("SELECT doc_id, bm25(docs) rk FROM docs WHERE docs MATCH :fq AND kind='hidden_context'")
-             .bindparams(fq=fq).columns(column("doc_id"), column("rk")).subquery("f"))
+        # Rank in its own statement (search.load_match_ranks). Joining the temp table, not a
+        # bm25() subquery, is what keeps SQLite 3.51+ from flattening bm25() into this GROUP BY.
+        search.load_match_ranks(con, fq)
+        f = table("_bm25", column("doc_id"), column("rk"))
         base = base.outerjoin(f, f.c.doc_id == literal("hc").concat(literal_column("h.rowid")))
-        rk = func.min(literal_column("f.rk"))
+        rk = func.min(f.c.rk)
         clause = [h.c.ref.in_(text(
             "SELECT h2.ref FROM hidden_context h2 WHERE 'hc'||h2.rowid IN "
             "(SELECT doc_id FROM docs WHERE docs MATCH :fq2 AND kind='hidden_context')").bindparams(fq2=fq))]
