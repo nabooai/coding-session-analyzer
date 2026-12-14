@@ -107,3 +107,15 @@ def test_merge_domain_rewrites_identity_but_not_prose(con, tmp_path):
     assert [t["email"] for t in orgs.list_tokens("acme", con=con)] == ["sam@acme.io"]
     assert orgs.domain_aliases("acme", con=con) == ["acme-old.com"]
     assert set(orgs.merge_domain("acme", "acme-old.com", con=con, corpus=corpus).values()) == {0}, "idempotent"
+
+
+def test_a_session_queued_before_the_alias_drains_under_the_new_address(con, monkeypatch):
+    from analyzer import queue
+    monkeypatch.setattr(orgs, "control_db", lambda path=None: con)
+    queue.queue_pending({"session_id": "s1", "project": "p", "user": "sam@acme-old.com",
+                         "on_behalf_of": "kim@acme-old.com"}, org_id="acme")
+    orgs.add_domain_alias("acme", "acme-old.com", con=con)
+    seen = []
+    queue.drain_once(lambda sess: {}, lambda sess, data: seen.append((sess["user"], sess["on_behalf_of"])),
+                     org_id="acme")
+    assert seen == [("sam@acme.io", "kim@acme.io")]
