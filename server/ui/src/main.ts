@@ -768,12 +768,13 @@ function accountMenu(): HTMLElement {
     el("span", { class: "avatar", "aria-hidden": "true" }, initialOf(me?.name, me?.email)),
     el("span", { class: "nav-who" }, who));
   const connect = el("a", { href: "#/connect", class: "menu-item", role: "menuitem" }, CONNECT.nav);
+  const team = el("a", { href: "#/team", class: "menu-item", role: "menuitem" }, "Team");
+  const improve = el("a", { href: "#/improve", class: "menu-item", role: "menuitem" }, "Improve");
   const models = el("a", { href: "#/admin/models", class: "menu-item", role: "menuitem" }, "AI models");
-  const members = el("a", { href: "#/team", class: "menu-item", role: "menuitem" }, "Members and access");
   const admin = el("a", { href: "#/admin", class: "menu-item", role: "menuitem" }, "Administration");
-  admin.hidden = me?.role !== "admin";
+  models.hidden = admin.hidden = me?.role !== "admin";
   const out = el("button", { class: "menu-item", type: "button", role: "menuitem" }, "Sign out");
-  const menu = el("div", { class: "account-menu", role: "menu", "aria-label": "Account and settings" }, connect, models, members, admin, out);
+  const menu = el("div", { class: "account-menu", role: "menu", "aria-label": "Account and settings" }, connect, team, improve, models, admin, out);
   menu.hidden = true;
   const close = () => {
     menu.hidden = true;
@@ -795,7 +796,7 @@ function accountMenu(): HTMLElement {
     document.addEventListener("keydown", onEsc);
     connect.focus();
   });
-  for (const link of [connect, models, members, admin]) link.addEventListener("click", close);
+  for (const link of [connect, team, improve, models, admin]) link.addEventListener("click", close);
   out.addEventListener("click", async () => {
     (out as HTMLButtonElement).disabled = true;
     stopHomePoll();   // this bypasses route(), so stop the Pipeline poll by hand or it clobbers the login on its next tick
@@ -823,7 +824,7 @@ function pageHead(title: string, explain: string): HTMLElement {
   );
 }
 
-function pager(offset: number, limit: number, total: number, go: (o: number) => void): HTMLElement {
+function pager(offset: number, limit: number, total: number, go: (o: number) => void, counted = true): HTMLElement {
   const prev = el("button", { class: "btn", type: "button" }, "← Prev") as HTMLButtonElement;
   const next = el("button", { class: "btn", type: "button" }, "Next →") as HTMLButtonElement;
   prev.disabled = offset <= 0;
@@ -833,7 +834,8 @@ function pager(offset: number, limit: number, total: number, go: (o: number) => 
   const info = el(
     "span",
     { class: "pager-info" },
-    total ? `${offset + 1}-${Math.min(offset + limit, total)} of ${total}` : "0 of 0",
+    !counted ? `Page ${Math.floor(offset / limit) + 1}`
+      : total ? `${offset + 1}-${Math.min(offset + limit, total)} of ${total}` : "0 of 0",
   );
   return el("div", { class: "pager" }, prev, info, next);
 }
@@ -1469,8 +1471,10 @@ async function renderHome(): Promise<void> {
 
   const main = el("main", { class: `search-page${memQ ? " has-query" : ""}` },
     el("h1", { class: "sr-only" }, "Search team knowledge"), form);
-  if (!memQ) {
-    main.append(el("p", { class: "search-prompt" }, "Search decisions, constraints, gotchas, and preferences from past work."));
+  if (!memQ && !scopedOwner() && !memProject) {
+    main.append(el("p", { class: "search-prompt" }, hashQuery.get("moved")
+      ? "Memory and Sessions now live in search."
+      : "Search decisions, constraints, gotchas, and preferences from past work."));
     view(main);
     window.setTimeout(() => input.focus(), 0);
     return;
@@ -1495,11 +1499,12 @@ async function renderHome(): Promise<void> {
   if (!onHome() || (hashQuery.get("q") ?? "") !== memQ) return;
 
   status.remove();
-  const owners = [...new Set(page.rows.map((row) => row.user).filter((x): x is string => !!x))].sort();
-  const projects = [...new Set(page.rows.map((row) => row.project).filter((x): x is string => !!x))].sort();
-  if (owners.length > 1 || projects.length > 1) {
+  // An active filter keeps its select, even when this page holds one value or none, so it can be cleared.
+  const owners = [...new Set([...page.rows.map((row) => row.user), scopedOwner()].filter((x): x is string => !!x))].sort();
+  const projects = [...new Set([...page.rows.map((row) => row.project), memProject].filter((x): x is string => !!x))].sort();
+  if (owners.length > 1 || projects.length > 1 || scopedOwner() || memProject) {
     const filters = el("div", { class: "search-filters", "aria-label": "Search filters" });
-    if (owners.length > 1) {
+    if (owners.length > 1 || scopedOwner()) {
       const person = el("select", { "aria-label": "Filter by person" }) as HTMLSelectElement;
       person.append(el("option", { value: "" }, "Any person"));
       for (const owner of owners) person.append(el("option", { value: owner }, owner));
@@ -1507,7 +1512,7 @@ async function renderHome(): Promise<void> {
       person.addEventListener("change", () => { scope = person.value || "everyone"; memOffset = 0; void renderHome(); });
       filters.append(person);
     }
-    if (projects.length > 1) {
+    if (projects.length > 1 || memProject) {
       const project = el("select", { "aria-label": "Filter by project" }) as HTMLSelectElement;
       project.append(el("option", { value: "" }, "Any project"));
       for (const name of projects) project.append(el("option", { value: name }, name));
@@ -1523,18 +1528,19 @@ async function renderHome(): Promise<void> {
     `Nothing here mentions ${missing.map((term) => `“${term}”`).join(" or ")}. Results may match only the other words.`));
   if (!page.total) {
     main.append(el("section", { class: "search-empty" }, el("h2", {}, "No results"),
-      el("p", {}, `CSA found no knowledge matching “${memQ}”. Try fewer or different words.`)));
+      el("p", {}, memQ ? `CSA found no knowledge matching “${memQ}”. Try fewer or different words.`
+        : "Nothing here yet for this filter.")));
     return;
   }
 
-  main.append(el("p", { class: "result-count" }, `${page.total.toLocaleString("en-US")} ${page.total === 1 ? "result" : "results"}`));
+  // No count: search ORs the words, so the total counts every fact sharing any one of them.
   const list = el("div", { class: "facts search-results" });
   for (const { row, same } of foldSameClaim(page.rows)) list.append(factRowCard(row, { same }));
   main.append(list, pager(page.offset, page.limit, page.total, (offset) => {
     memOffset = offset;
     void renderHome();
     window.scrollTo(0, 0);
-  }));
+  }, false));
 }
 
 // An empty screen is an invitation to act — say which emptiness this is and what fixes it.
@@ -1750,8 +1756,14 @@ function connectMachines(machines: Machine[] | null): HTMLElement {
   if (!machines.length) {
     sec.append(el("p", { class: "hint" }, CONNECT.machinesNone));
   } else {
+    // One row per machine: every `setup` mints a new credential, and its retired ones would read as quiet.
+    const newest = new Map<string, Machine>();
+    for (const m of machines) {
+      const had = newest.get(m.hostname);
+      if (!had || (m.last_used_at ?? "") > (had.last_used_at ?? "")) newest.set(m.hostname, m);
+    }
     const list = el("ul", { class: "machines" });
-    for (const m of machines)
+    for (const m of newest.values())
       list.append(el("li", {},
         el("span", { class: "machine-host" }, m.hostname || "unnamed machine"),
         el("span", { class: "when" }, machineLine(m, fmtDate))));
@@ -1809,8 +1821,6 @@ async function renderConnect(): Promise<void> {
   if (!cfg || routePath() !== "/connect") return;   // navigated away mid-fetch
   const base = cfg.base_url ?? "";
   const head = pageHead(CONNECT.title, CONNECT.explain);
-  if (cfg.client_published)
-    head.append(el("p", { class: "hint" }, `${CONNECT.since} ${fmtDate(cfg.client_published)}.`));
   view(el("main", { class: "connect" },
     head,
     connectInstall(base),
@@ -3254,7 +3264,7 @@ async function renderCorpusDetail(id: string): Promise<void> {
   } catch (err) {
     if (!(err instanceof AuthError) && /\b404\b/.test(String(err)))
       return view(el("main", {}, pageHead("Session not found", "It is not in your workspace, or it was deleted."),
-        el("a", { href: "#/corpus" }, "All sessions")));
+        el("a", { href: "#/" }, "Back to search")));
     return showError("load the session", err);
   }
   // The throw used to happen HERE, outside the try: a 200 carrying {"error": ...} did not reject, so
@@ -3404,7 +3414,7 @@ function corpusHeader(d: CorpusSessionDetail): HTMLElement {
   if (s.user) meta.append(el("span", { class: "chip chip-owner", title: s.user }, s.user));
   if (s.project) meta.append(el("span", { class: "project" }, s.project));
   if (s.git_branch) meta.append(el("span", { class: "project" }, s.git_branch));
-  if (s.started_at) meta.append(el("span", { class: "when" }, s.started_at));
+  if (s.started_at) meta.append(el("span", { class: "when", title: s.started_at }, shortDate(s.started_at)));
   head.append(meta);
   // The extracted/fresh/indexed chip row is pipeline plumbing a reader never acts on — gone
   // (interviews: too much text). Only "stale" survives, because it changes what you're reading.
@@ -3686,7 +3696,7 @@ function routePath(): string {
 
 function renderNotFound(hash: string): void {
   view(el("main", {}, pageHead("Page not found", `Nothing lives at #${hash}.`),
-    el("p", {}, el("a", { href: "#/" }, "Go to Memory"))));
+    el("p", {}, el("a", { href: "#/" }, "Go to search"))));
 }
 
 function route(): void {
@@ -3715,7 +3725,6 @@ function route(): void {
     if (sid) void renderCorpusDetail(sid);
     else showError("open that session", new Error("That link carries no session id, so there is nothing to open."));
   } else if (ROUTE_ALIASES[hash] !== undefined) location.hash = `#${ROUTE_ALIASES[hash]}`;
-  else if (hash === "/corpus") void renderCorpus();
   else if (hash === "/improve") void renderImprove();
   else if ((m = hash.match(/^\/today\/(\d{4}-\d{2}-\d{2})$/))) void renderToday(m[1]);
   else if (hash === "/today") void renderToday("");
@@ -3738,6 +3747,7 @@ function route(): void {
   else if (hash === "/admin/tokens") void renderTokens();
   else if (hash === "/admin/entity-types") void renderEntityTypes();
   else if ((m = hash.match(/^\/session\/(.+)$/))) void renderDetail(decodeId(m[1]));
+  else if ((hash === "" || hash === "/") && hashQuery.get("view") === "graph") location.hash = "#/?moved=1";
   else if (hash === "" || hash === "/") {
     const q = hashQuery.get("q") ?? "";
     if (q !== memQ) {
@@ -4474,6 +4484,7 @@ function barChart(labels: string[], series: { name: string; color: string }[], r
 
 void sidebar;
 void renderSearchHome;
+void renderCorpus;
 document.documentElement.setAttribute("data-theme", "light");
 void boot();
 
