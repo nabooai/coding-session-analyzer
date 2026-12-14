@@ -170,7 +170,7 @@ def mint_gate(identity, email: str, invite: str, join: str = ""):
         who, claim = identity
         org_id = (orgs.redeem_invite_hash(join, who) if join else None) or orgs.org_for_identity(who, claim)
         if org_id:
-            return (who, org_id, None)
+            return (orgs.canonical_email(who, org_id), org_id, None)
         if join:
             return (None, None, JOIN_REFUSED.format(as_who=f" for {who}"))
         # Says WHICH account was refused (the likeliest cause is the wrong account in the
@@ -185,7 +185,7 @@ def mint_gate(identity, email: str, invite: str, join: str = ""):
         row = orgs.invite_for_hash(join)
         who = row["email"] if row else None
         org_id = orgs.redeem_invite_hash(join, who) if who else None
-        return (who, org_id, None) if org_id else (None, None, JOIN_REFUSED.format(as_who=""))
+        return (orgs.canonical_email(who, org_id), org_id, None) if org_id else (None, None, JOIN_REFUSED.format(as_who=""))
     email = (email or "").strip()
     if not email:
         return (None, None, "Enter the email address to attribute your sessions to.")
@@ -194,6 +194,7 @@ def mint_gate(identity, email: str, invite: str, join: str = ""):
     org_id = orgs.verify_invite(invite)
     if not org_id:
         return (None, None, "Invalid invite credential. Ask your CSA admin for your team's invite code.")
+    email = orgs.canonical_email(email, org_id)
     domain = orgs.domain_of(org_id)
     if domain and email.rsplit("@", 1)[1].lower() != domain:
         return (None, None, f"This CSA admits only {domain} addresses. Enter your {domain} email.")

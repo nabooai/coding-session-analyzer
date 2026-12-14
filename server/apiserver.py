@@ -2223,7 +2223,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", body_owner):
                     return self._send(400, {"ok": False, "code": "bad_request",
                                             "error": "owner must be a valid email address"})
-                on_behalf = body_owner
+                on_behalf = orgs.canonical_email(body_owner, org_id)
             self._send(200, ingest_session(body.get("session_id", ""), body.get("content"),
                                            ident or body_owner or None, dry_run=bool(body.get("dry_run")),
                                            redaction_mode=body.get("redaction_mode"), org_id=org_id,

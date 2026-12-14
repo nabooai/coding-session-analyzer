@@ -11,7 +11,7 @@ import calendar, hashlib, hmac, logging, os, re, secrets, sqlite3, threading, ti
 
 from sqlalchemy import bindparam, column, delete, func, insert, literal, select, update
 
-from analyzer import db, migrations, store
+from analyzer import db, migrations, models, store
 from analyzer.tenant import ExtractionStall, Invite, Org, Sso, UserToken, WorkspaceRequest, admin_log
 
 _ORG, _UT, _AL, _WR = Org.__table__, UserToken.__table__, admin_log, WorkspaceRequest.__table__
@@ -418,7 +418,7 @@ def create_invite(org_id, email, created_by, ttl_days=INVITE_TTL_DAYS, con=None)
     address's live link. Raises ValueError on a bad address, a current member, or MAX_PENDING_INVITES."""
     con = con or control_db()
     oid = store.valid_org_id(org_id)
-    who = (email or "").strip().lower()
+    who = canonical_email((email or "").strip().lower(), oid, con=con)
     if "@" not in who or len(who) > 254:
         raise ValueError("an invite names one email address")
     try:
@@ -467,7 +467,7 @@ def redeem_invite_hash(token_hash, email, con=None):
         con = con or control_db()
         row = db.run(con, select(_INV.c.id, _INV.c.org_id, _INV.c.email, _INV.c.used_at)
                      .where(_INV.c.token_hash == token_hash, *_live_invite())).fetchone()
-        if not row or (row[2] or "") != who:
+        if not row or canonical_email(row[2] or "", row[1], con=con) != canonical_email(who, row[1], con=con):
             return None
         invite_id, oid, _who, used_at = row
         if not used_at:
@@ -546,9 +546,9 @@ def org_for_identity(email, domain_claim, con=None):
         if not email or not claim:
             return None
         con = con or control_db()
-        row = db.run(con, select(_ORG.c.id).where(func.lower(_ORG.c.domain) == claim)).fetchone()
-        if row:
-            return row[0]
+        for oid, domain, aliases in db.run(con, select(_ORG.c.id, _ORG.c.domain, _ORG.c.domain_aliases)):
+            if claim == (domain or "").lower() or claim in _alias_set(aliases):
+                return oid
         log.info("sign-in denied for %s (domain=%s): no org claims that domain", email, claim)
         return None
     except Exception as e:                               # a thrown exception must read as deny
@@ -576,6 +576,9 @@ def _validate_domain(domain, oid, con, require_org=False):
                        .where(func.lower(_ORG.c.domain) == d, _ORG.c.id != oid)).fetchone()
         if other:
             raise ValueError(f"domain {d!r} is already bound to org {other[0]!r}")
+        for oid2, raw in db.run(con, select(_ORG.c.id, _ORG.c.domain_aliases).where(_ORG.c.id != oid)):
+            if d in _alias_set(raw):
+                raise ValueError(f"domain {d!r} is already an alias of org {oid2!r}")
     return d
 
 
@@ -588,6 +591,107 @@ def set_domain(org_id, domain, con=None):
     _audit(con, "set_domain", oid, d or "(cleared)")
     con.commit()
     return d
+
+
+def _alias_set(raw):
+    return {d for d in (x.strip().lower().lstrip("@") for x in (raw or "").split(",")) if d}
+
+
+def fold_email(email, domain, aliases):
+    """An address at one of `aliases` -> the same local part at `domain`; any other address unchanged."""
+    local, at, dom = (email or "").rpartition("@")
+    if not at or not domain or dom.lower() not in _alias_set(aliases):
+        return email
+    return f"{local}@{domain.lower()}"
+
+
+def canonical_email(email, org_id, con=None):
+    """The address an org knows this person by: one at an alias domain folds to the org's domain."""
+    con = con or control_db()
+    row = db.run(con, select(_ORG.c.domain, _ORG.c.domain_aliases)
+                 .where(_ORG.c.id == store.valid_org_id(org_id))).fetchone()
+    return fold_email(email, *row) if row else email
+
+
+def domain_aliases(org_id, con=None):
+    con = con or control_db()
+    row = db.run(con, select(_ORG.c.domain_aliases).where(_ORG.c.id == store.valid_org_id(org_id))).fetchone()
+    return sorted(_alias_set(row[0])) if row else []
+
+
+def add_domain_alias(org_id, alias, con=None):
+    """Declare `alias` a former or secondary domain of the org: its addresses ARE the org domain's.
+    Refuses an alias that is any org's domain or another org's alias, and an org with no domain."""
+    con = con or control_db()
+    oid = store.valid_org_id(org_id)
+    a = _validate_domain(alias, oid, con, require_org=True)
+    row = db.run(con, select(_ORG.c.domain, _ORG.c.domain_aliases).where(_ORG.c.id == oid)).fetchone()
+    if not a or not row[0]:
+        raise ValueError("an alias needs a domain, and the org needs its own domain first (org domain)")
+    if a == row[0].lower():
+        raise ValueError(f"{a} is already the org's domain")
+    have = _alias_set(row[1])
+    if a not in have:
+        db.run(con, update(_ORG).values(domain_aliases=",".join(sorted(have | {a}))).where(_ORG.c.id == oid))
+        _audit(con, "add_domain_alias", oid, a)
+        con.commit()
+    return row[0].lower()
+
+
+def _fold_column(con, col, alias, domain, dry_run):
+    """Rewrite every `local@alias` in one column to `local@domain`; -> rows matched."""
+    match = func.lower(col).like(f"%@{alias}")
+    if dry_run:
+        return db.run(con, select(func.count()).select_from(col.table).where(match)).fetchone()[0]
+    return db.run(con, update(col.table).values({col.name: func.substr(col, 1, func.instr(col, "@")) + domain})
+                  .where(match)).rowcount
+
+
+def merge_domain(org_id, alias, dry_run=False, con=None, corpus=None):
+    """Fold an alias domain's people into the org's domain: adds the alias, then rewrites the stored
+    identity columns (who a session, fact, token, review or question belongs to) on both planes.
+    Prose (claims, evidence, transcripts) keeps the address it was written with. -> {"table.col": n}."""
+    con = con or control_db()
+    oid = store.valid_org_id(org_id)
+    a = (alias or "").strip().lower().lstrip("@")
+    if dry_run:
+        domain = domain_of(oid, con=con)
+        if not domain:
+            raise ValueError("the org needs its own domain first (org domain)")
+    else:
+        domain = add_domain_alias(oid, a, con=con)
+    counts = {}
+    for t, cols in ((_UT, ("email",)), (_INV, ("email", "created_by"))):
+        for c in cols:
+            counts[f"{t.name}.{c}"] = _fold_column(con, t.c[c], a, domain, dry_run)
+    corpus = corpus or store.sqlite_db(store.org_db(oid))
+    tables = {**models.Base.metadata.tables, **models.telemetry.tables}
+    for name, cols in (("sessions", ("user", "shipped_by")), ("facts", ("author",)), ("reviews", ("flagger",)),
+                       ("custom_entity_types", ("updated_by",)), ("tel.served", ("person", "asked_by")),
+                       ("tel.queries", ("asked_by",)), ("tel.ui_events", ("user",))):
+        for c in cols:
+            counts[f"{name}.{c}"] = _fold_column(corpus, tables[name].c[c], a, domain, dry_run)
+    cfg = tables["tenant_config"]
+    row = db.run(corpus, select(cfg.c.relay_accounts)).fetchone()
+    if row and row[0]:
+        folded = ",".join(fold_email(x.strip(), domain, a) for x in row[0].split(","))
+        counts["tenant_config.relay_accounts"] = int(folded != row[0])
+        if folded != row[0] and not dry_run:
+            db.run(corpus, update(cfg).values(relay_accounts=folded))
+    ent = models.Entity.__table__
+    pairs = [(eid, fold_email(eid, domain, a)) for (eid,) in db.run(
+        corpus, select(ent.c.id).where(ent.c.type == "person", func.lower(ent.c.id).like(f"%@{a}")))]
+    have = {r[0] for r in db.run(corpus, select(ent.c.id).where(ent.c.id.in_([n for _, n in pairs])))}
+    merges = [(old, new) for old, new in pairs if new in have]
+    counts["entities.person_merged"] = len(merges)
+    if dry_run:
+        return counts
+    _audit(con, "merge_domain", oid, f"{a} -> {domain}")
+    con.commit()
+    corpus.commit()
+    for old, new in merges:                              # commits per merge, after the identity rewrite landed
+        store.merge_entity(corpus, old, new)
+    return counts
 
 
 def set_name(org_id, name, con=None):
@@ -782,7 +886,7 @@ def set_role(email, org_id, role, con=None):
     oid = store.valid_org_id(org_id)
     if role not in ROLES:
         raise ValueError(f"invalid role {role!r} — 'admin' or 'member'")
-    who = (email or "").strip().lower()
+    who = canonical_email((email or "").strip().lower(), oid, con=con)
     if not who:
         raise ValueError("set_role requires the member's email")
     tokens = list_tokens(oid, con=con)
@@ -858,6 +962,7 @@ def mint_token(email, org_id, hostname="", con=None, role=None, verified=False, 
         raise ValueError(f"no such org {oid!r} — create it before minting tokens into it")
     if not (email or "").strip():
         raise ValueError("mint_token requires an email — it IS the verified identity")
+    email = canonical_email(email, oid, con=con)
     # role=None inherits the person's existing role, but only for a VERIFIED identity: a typed email
     # (no SSO) could name the admin's address and mint itself admin, so unverified mints are members.
     if role is None:
@@ -916,10 +1021,13 @@ def lookup(token, con=None):
         con = con or control_db()
         th = _hash(token)
         row = db.run(con, select(_UT.c.email, _UT.c.org_id, _UT.c.revoked_at, _UT.c.last_used_at,
-                                 _UT.c.expires_at, _UT.c.role, _UT.c.service).where(_UT.c.token_hash == th)).fetchone()
+                                 _UT.c.expires_at, _UT.c.role, _UT.c.service, _ORG.c.domain, _ORG.c.domain_aliases)
+                     .select_from(_UT.outerjoin(_ORG, _ORG.c.id == _UT.c.org_id))
+                     .where(_UT.c.token_hash == th)).fetchone()
         if not row:
             return (None, None)
-        email, org_id, revoked_at, last_used, expires_at, role, service = row
+        email, org_id, revoked_at, last_used, expires_at, role, service, domain, aliases = row
+        email = fold_email(email, domain, aliases)       # a token minted before the rename speaks as the new name
         if revoked_at:
             return ("revoked", None)
         if expires_at and _now() > expires_at:

@@ -55,6 +55,7 @@ class Org(ControlBase):
     invite_hash: Mapped[str | None] = mapped_column(Text)
     created: Mapped[str | None] = mapped_column(Text)
     domain: Mapped[str | None] = mapped_column(Text)  # Workspace domain that SSO-maps to this org
+    domain_aliases: Mapped[str | None] = mapped_column(Text)  # comma-separated; an address there IS its `domain` twin
 
 
 class UserToken(ControlBase):
