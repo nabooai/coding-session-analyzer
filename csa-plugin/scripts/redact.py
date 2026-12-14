@@ -55,6 +55,8 @@ PATTERNS = [
     ("telegram_bot", re.compile(_START + r"(?P<v>[0-9]{8,10}:AA[A-Za-z0-9_-]{32,})", _A)),
     ("slack_webhook", re.compile(r"https://hooks\.slack\.com/services/T[A-Za-z0-9]+/B[A-Za-z0-9]+/[A-Za-z0-9]{20,}", _A)),
     ("azure_key",    re.compile(r"AccountKey=[A-Za-z0-9+/]{86}==", _A)),   # 86+`==` is the discriminator
+    # Only the password: user and host stay readable. A reference (`${PW}`, `$PGPASS`) is kept.
+    ("conn_password", re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+:(?P<v>[^\s:/@]+)@", _A)),
     # Last, so a token above keeps its own label. Only the `v` group is replaced, and a reference
     # (_REFERENCE) is kept. `\\?` takes the escaped quotes of raw JSONL. A quoted key needs a quoted
     # value, so `"secret":true` is left alone instead of becoming invalid JSON; the value takes an escape
@@ -69,7 +71,7 @@ PATTERNS = [
 
 # PRIVACY (level >= 1), additive, applied in this order (the spec table's).
 PRIVACY = [
-    ("conn_string", re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+:[^\s:/@]+@\S+", _A)),
+    ("conn_string", re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+:[^\s/@]+@\S+", _A)),   # password may already be [REDACTED:conn_password]
     ("bearer",      re.compile(r"(?i)" + _START + r"(?P<v>bearer\s+[A-Za-z0-9._-]{8,})", _A)),
     ("email",       re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", _A)),
     # Greedy on purpose. No leading \b: `aws_secret_access_key=` glues the keyword to a word char;
@@ -93,15 +95,15 @@ def _sub(text, label, pat, allow, found):
     hit = [False]
     def repl(m):
         s = m.group(0)
-        head, value = "", s
+        head, value, tail = "", s, ""
         if "v" in pat.groupindex:
-            head, value = s[:m.start("v") - m.start()], m.group("v")
+            head, value, tail = s[:m.start("v") - m.start()], m.group("v"), s[m.end("v") - m.start():]
             if _REFERENCE.match(value):
                 return s
         if s.lower() in allow or value.lower() in allow:
             return s
         hit[0] = True
-        return f"{head}[REDACTED:{label}]"
+        return f"{head}[REDACTED:{label}]{tail}"
     text = pat.sub(repl, text)
     if hit[0] and label not in found:
         found.append(label)

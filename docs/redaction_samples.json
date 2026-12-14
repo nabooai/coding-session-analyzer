@@ -176,33 +176,44 @@
       "deny": [],
       "allow": [],
       "must_redact": [
-        "hunter2Pass"
+        "hunter2Pass",
+        "u:p@"
       ],
       "must_keep": [
         "mara@example.com",
         "Bearer abcDEF12345678",
-        "postgres://u:p@pg.example.com",
+        "postgres://u:[REDACTED:conn_password]@pg.example.com",
         "password=[REDACTED:credential]",
         "db01.internal"
       ],
       "labels": [
+        "conn_password",
         "credential"
       ]
     },
     {
-      "name": "conn_strings_kept_at_secrets",
+      "name": "conn_string_passwords_redacted_at_secrets",
       "mode": "secrets",
-      "input": "dbs: postgres://app:s3cr3tPW@pg.example.com:5432/prod mysql://root:hunter2@10.0.0.5:3306/appdb mongodb://admin:M0ngoPass@mongo.example.net:27017/db redis://default:r3disSecret@cache.example.com:6379/0",
+      "input": "dbs: postgres://app:s3cr3tPW@pg.example.com:5432/prod mysql://root:hunter2@10.0.0.5:3306/appdb mongodb://admin:M0ngoPass@mongo.example.net:27017/db redis://default:r3disSecret@cache.example.com:6379/0 ref postgres://app:${PGPASSWORD}@pg.example.com/x env postgres://app:$PGPASS@pg.example.com/x",
       "deny": [],
       "allow": [],
-      "must_redact": [],
-      "must_keep": [
-        "app:s3cr3tPW@pg.example.com",
-        "root:hunter2@10.0.0.5",
-        "admin:M0ngoPass@mongo.example.net",
-        "default:r3disSecret@cache.example.com"
+      "must_redact": [
+        "s3cr3tPW",
+        "hunter2",
+        "M0ngoPass",
+        "r3disSecret"
       ],
-      "labels": []
+      "must_keep": [
+        "postgres://app:[REDACTED:conn_password]@pg.example.com:5432/prod",
+        "root:[REDACTED:conn_password]@10.0.0.5",
+        "admin:[REDACTED:conn_password]@mongo.example.net",
+        "default:[REDACTED:conn_password]@cache.example.com",
+        "app:${PGPASSWORD}@pg.example.com",
+        "app:$PGPASS@pg.example.com"
+      ],
+      "labels": [
+        "conn_password"
+      ]
     },
     {
       "name": "conn_strings_redacted_at_privacy",
@@ -222,6 +233,7 @@
         "dbs:"
       ],
       "labels": [
+        "conn_password",
         "conn_string"
       ]
     },
@@ -1014,6 +1026,21 @@
       "must_redact": [],
       "must_keep": [
         "task-handoff-protocol-memory"
+      ],
+      "labels": []
+    },
+    {
+      "name": "urls_without_a_password_kept_at_secrets",
+      "mode": "secrets",
+      "input": "see https://github.com/org/repo and git@github.com:org/repo.git and http://localhost:8080/x and https://user@host.example.com/p",
+      "deny": [],
+      "allow": [],
+      "must_redact": [],
+      "must_keep": [
+        "https://github.com/org/repo",
+        "git@github.com:org/repo.git",
+        "http://localhost:8080/x",
+        "https://user@host.example.com/p"
       ],
       "labels": []
     }

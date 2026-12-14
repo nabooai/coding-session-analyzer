@@ -68,7 +68,8 @@ def test_privacy_is_additive_and_secrets_leaves_it_alone():
         assert gone not in out and label in found, (gone, out)
     out, found = redact.redact(p, "secrets")
     assert "user@corp.example" in out and "db01.internal" in out and "password=[REDACTED:credential]" in out, out
-    assert found == ["credential"]
+    assert "postgres://u:[REDACTED:conn_password]@db:5432/x" in out, out
+    assert found == ["conn_password", "credential"]
     public = "see docs.github.com and google.com"
     assert redact.redact(public, "privacy")[0] == public
 
