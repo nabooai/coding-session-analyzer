@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from analyzer import project
 
-from analyzer import store, tracer
+from analyzer import orgs, store, tracer
 
 PENDING_DIR = "data/pending"   # under data/ so it rides the same docker volume as analyzer.db (survives redeploy);
 #                                relative on purpose — _dir() anchors it to the cwd on every call, the way store.data_root does
@@ -246,6 +246,9 @@ def drain_once(extract_fn, index_fn, limit=None, is_poison=None, org_id=None, us
                 sess["project"] = project.normalize_project(sess["cwd"])   # queue_pending at POST time, under
             #   whatever rule was live THEN. Without this, draining a session queued before the normalization
             #   fix re-INSERTs its stale project (load_sqlite: INSERT OR REPLACE) and silently un-does the backfill.
+            for k in ("user", "on_behalf_of"):   # same for the owner: queued before a domain alias, it names
+                if sess.get(k):                  # the old address; folding here keeps a backlog from re-splitting people
+                    sess[k] = orgs.canonical_email(sess[k], org_id or store.DEFAULT_ORG)
             # One trace per session's ingest. root=True: the ETL pool REUSES threads across orgs, so a
             # leaked span here would cross-link tenants (and their corpus files) — reset is mandatory.
             with tracer.span("ingest", "CHAIN", db=store.org_db(org_id), root=True,
