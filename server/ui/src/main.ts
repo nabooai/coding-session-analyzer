@@ -746,9 +746,14 @@ function sidebar(): HTMLElement {
   return side;
 }
 
-/** Memory's list for a query; the query rides in the hash so a reload and Back keep it. */
-function memoryHash(q: string): string {
-  return q ? `#/?q=${encodeURIComponent(q)}` : "#/";
+/** Search for a query and filters; they ride in the hash so a reload, Back and a shared link keep them. */
+function memoryHash(q: string, owner = "", project = ""): string {
+  const p = new URLSearchParams();
+  if (q) p.set("q", q);
+  if (owner) p.set("owner", owner);
+  if (project) p.set("project", project);
+  const qs = p.toString();
+  return qs ? `#/?${qs}` : "#/";
 }
 
 // Search and the theme, above every page. The one search box: it answers on Memory's list.
@@ -1005,7 +1010,7 @@ function pipelineStrip(s: CorpusStats): HTMLElement {
         s.stages.indexed,
         "extracted",
         s.stages.stale ? `${s.stages.stale} stale` : "mined for facts",
-        "#/corpus",
+        "#/",
         "sessions the analyzer has ingested and mined",
       ),
       arrow(),
@@ -1013,7 +1018,7 @@ function pipelineStrip(s: CorpusStats): HTMLElement {
         s.totals.hidden_context,
         "facts",
         `${s.totals.entities} entities`,
-        "#/corpus",
+        "#/",
         "decisions, gotchas and constraints pulled out of transcripts",
       ),
       arrow(),
@@ -1240,7 +1245,7 @@ async function renderPipeline(): Promise<void> {
     }
     main.append(feed);
     main.append(
-      el("p", { class: "hint" }, "", el("a", { href: "#/corpus" }, "See everything extracted →")),
+      el("p", { class: "hint" }, "", el("a", { href: "#/" }, "See everything extracted →")),
     );
   }
   view(main);
@@ -1465,16 +1470,18 @@ async function renderHome(): Promise<void> {
     const q = input.value.trim();
     if (q) track("search", "memory");
     memOffset = 0;
-    location.hash = memoryHash(q);
+    location.hash = memoryHash(q, scopedOwner(), memProject);
     if (q === memQ) void renderHome();
   });
 
   const main = el("main", { class: `search-page${memQ ? " has-query" : ""}` },
     el("h1", { class: "sr-only" }, "Search team knowledge"), form);
   if (!memQ && !scopedOwner() && !memProject) {
-    main.append(el("p", { class: "search-prompt" }, hashQuery.get("moved")
-      ? "Memory and Sessions now live in search."
+    const moved = !!hashQuery.get("moved");
+    main.append(el("p", { class: "search-prompt" }, moved
+      ? "That page moved into search."
       : "Search decisions, constraints, gotchas, and preferences from past work."));
+    if (moved) history.replaceState(null, "", "#/");
     view(main);
     window.setTimeout(() => input.focus(), 0);
     return;
@@ -1496,11 +1503,13 @@ async function renderHome(): Promise<void> {
     status.textContent = "We couldn't reach the CSA server. Check your connection and try again.";
     return;
   }
-  if (!onHome() || (hashQuery.get("q") ?? "") !== memQ) return;
+  if (!onHome() || (hashQuery.get("q") ?? "") !== memQ || (hashQuery.get("owner") ?? "") !== scopedOwner()
+      || (hashQuery.get("project") ?? "") !== memProject) return;
 
   status.remove();
   // An active filter keeps its select, even when this page holds one value or none, so it can be cleared.
-  const owners = [...new Set([...page.rows.map((row) => row.user), scopedOwner()].filter((x): x is string => !!x))].sort();
+  const owners = [...new Set([...(teamCache ?? []).map((t) => t.user), ...page.rows.map((row) => row.user), scopedOwner()]
+    .filter((x): x is string => !!x))].sort();
   const projects = [...new Set([...page.rows.map((row) => row.project), memProject].filter((x): x is string => !!x))].sort();
   if (owners.length > 1 || projects.length > 1 || scopedOwner() || memProject) {
     const filters = el("div", { class: "search-filters", "aria-label": "Search filters" });
@@ -1509,7 +1518,7 @@ async function renderHome(): Promise<void> {
       person.append(el("option", { value: "" }, "Any person"));
       for (const owner of owners) person.append(el("option", { value: owner }, owner));
       person.value = scopedOwner();
-      person.addEventListener("change", () => { scope = person.value || "everyone"; memOffset = 0; void renderHome(); });
+      person.addEventListener("change", () => { location.hash = memoryHash(memQ, person.value, memProject); });
       filters.append(person);
     }
     if (projects.length > 1 || memProject) {
@@ -1517,14 +1526,14 @@ async function renderHome(): Promise<void> {
       project.append(el("option", { value: "" }, "Any project"));
       for (const name of projects) project.append(el("option", { value: name }, name));
       project.value = memProject;
-      project.addEventListener("change", () => { memProject = project.value; memOffset = 0; void renderHome(); });
+      project.addEventListener("change", () => { location.hash = memoryHash(memQ, scopedOwner(), project.value); });
       filters.append(project);
     }
     main.append(filters);
   }
 
   const missing = page.coverage?.missing ?? [];
-  if (missing.length) main.append(el("p", { class: "search-state", role: "status" },
+  if (missing.length && page.total) main.append(el("p", { class: "search-state", role: "status" },
     `Nothing here mentions ${missing.map((term) => `“${term}”`).join(" or ")}. Results may match only the other words.`));
   if (!page.total) {
     main.append(el("section", { class: "search-empty" }, el("h2", {}, "No results"),
@@ -1533,14 +1542,16 @@ async function renderHome(): Promise<void> {
     return;
   }
 
-  // No count: search ORs the words, so the total counts every fact sharing any one of them.
+  // A query ORs its words, so its total counts every fact sharing any one of them: count browsing only.
+  if (!memQ) main.append(el("p", { class: "result-count" }, `${page.total.toLocaleString("en-US")} ${page.total === 1 ? "fact" : "facts"}`));
   const list = el("div", { class: "facts search-results" });
   for (const { row, same } of foldSameClaim(page.rows)) list.append(factRowCard(row, { same }));
-  main.append(list, pager(page.offset, page.limit, page.total, (offset) => {
+  main.append(list);
+  if (page.offset || page.total > page.limit) main.append(pager(page.offset, page.limit, page.total, (offset) => {
     memOffset = offset;
     void renderHome();
     window.scrollTo(0, 0);
-  }, false));
+  }, !memQ));
 }
 
 // An empty screen is an invitation to act — say which emptiness this is and what fixes it.
@@ -1760,7 +1771,7 @@ function connectMachines(machines: Machine[] | null): HTMLElement {
     const newest = new Map<string, Machine>();
     for (const m of machines) {
       const had = newest.get(m.hostname);
-      if (!had || (m.last_used_at ?? "") > (had.last_used_at ?? "")) newest.set(m.hostname, m);
+      if (!had || (m.last_used_at ?? m.created ?? "") > (had.last_used_at ?? had.created ?? "")) newest.set(m.hostname, m);
     }
     const list = el("ul", { class: "machines" });
     for (const m of newest.values())
@@ -1834,20 +1845,7 @@ async function renderConnect(): Promise<void> {
 // Reading one person's memory is the whole point of the Team page — make the name the way in.
 // (Scope lives in module state, so this sets it and navigates; no query-param router needed.)
 function personLink(user: string): HTMLElement {
-  const a = el("a", { href: "#/", title: `read what ${ownerName(user)} learned` }, user);
-  a.addEventListener("click", () => {
-    scope = user;
-    normaliseScope();                              // clicking your OWN name lit no control at all
-    scopeChosen = true;
-    memOffset = 0;
-    memQ = "";
-    memType = "";
-    // href="#/" only navigates from ANOTHER page: assigning the hash it already has fires no
-    // hashchange, so from Memory itself this link would set the scope and repaint nothing — the same
-    // "the click did nothing" failure the id-less session href used to cause.
-    if (onHome()) void renderHome();
-  });
-  return a;
+  return el("a", { href: memoryHash("", user), title: `read what ${ownerName(user)} learned` }, user);
 }
 
 // --- welcome: the first-run screen -------------------------------------------------
@@ -2890,7 +2888,7 @@ function drawCorpus(): void {
     corpusOffset = 0;
     corpusSelected = "";                  // the open session belonged to the scope being left
     hashQuery.delete("s");
-    history.replaceState(null, "", "#/corpus");
+    history.replaceState(null, "", "#/");
     void renderCorpus(); // scope is a server-side filter, so this refetches rather than re-filters
   });
   if (sw) bar.append(sw);
@@ -3299,7 +3297,8 @@ async function renderCorpusDetail(id: string): Promise<void> {
   const body = el("div", { class: "detail-body" }, content);
   const nav = detailNav(entries);
   if (nav) body.append(nav);
-  const main = el("main", {}, corpusHeader(d), body);
+  const main = el("main", {}, el("a", { class: "back-link", href: memoryHash(memQ, scopedOwner(), memProject) }, "Back to search"),
+    corpusHeader(d), body);
   view(main);
   // Arriving from a claim elsewhere (Welcome hero, Memory, a flag): open, mark and scroll to that
   // fact, so the session visibly IS where the claim lives instead of a page it might be buried in.
@@ -3724,7 +3723,13 @@ function route(): void {
   if (sid !== null) {
     if (sid) void renderCorpusDetail(sid);
     else showError("open that session", new Error("That link carries no session id, so there is nothing to open."));
-  } else if (ROUTE_ALIASES[hash] !== undefined) location.hash = `#${ROUTE_ALIASES[hash]}`;
+  } else if (hash === "/corpus" && hashQuery.get("s")) {
+    location.hash = sessionHref(hashQuery.get("s") ?? "");      // an old Sessions link that named one session
+    return;
+  } else if (ROUTE_ALIASES[hash] !== undefined) {
+    location.hash = `#${ROUTE_ALIASES[hash]}`;
+    return;                                                     // the target route counts the page view
+  }
   else if (hash === "/improve") void renderImprove();
   else if ((m = hash.match(/^\/today\/(\d{4}-\d{2}-\d{2})$/))) void renderToday(m[1]);
   else if (hash === "/today") void renderToday("");
@@ -3749,9 +3754,12 @@ function route(): void {
   else if ((m = hash.match(/^\/session\/(.+)$/))) void renderDetail(decodeId(m[1]));
   else if ((hash === "" || hash === "/") && hashQuery.get("view") === "graph") location.hash = "#/?moved=1";
   else if (hash === "" || hash === "/") {
-    const q = hashQuery.get("q") ?? "";
-    if (q !== memQ) {
+    const q = hashQuery.get("q") ?? "", owner = hashQuery.get("owner") ?? "", project = hashQuery.get("project") ?? "";
+    if (q !== memQ || owner !== scopedOwner() || project !== memProject) {
       memQ = q;
+      memProject = project;
+      scope = owner || "everyone";
+      normaliseScope();
       memOffset = 0;
     }
     void renderHome();
