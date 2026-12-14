@@ -54,12 +54,13 @@ export const ROUTE_ALIASES: Record<string, string> = {
   "/admin/settings": "/admin/models",
   "/admin/providers": "/admin/models",
   "/admin/service-tokens": "/admin/tokens",
-  "/sessions": "/",
+  "/sessions": "/?moved=1",
   "/entities": "/admin/entity-types",
   "/analytics": "/admin",
   "/settings": "/admin/models",
-  "/facts": "/",
-  "/memory": "/",
+  "/facts": "/?moved=1",
+  "/memory": "/?moved=1",
+  "/corpus": "/?moved=1",
   "/home": "/",
 };
 

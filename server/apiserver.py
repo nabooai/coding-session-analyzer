@@ -35,15 +35,6 @@ _ASSET_RE = re.compile(r"^csa-client-(darwin|linux|windows)-(amd64|arm64)(\.exe)
 _JOIN_RE = re.compile(r"^%s[A-Za-z0-9_-]{1,64}$" % orgs.JOIN_PREFIX)
 
 
-def _client_published():
-    """The date this box's client binaries were built (checksums.txt's mtime), or None when it
-    publishes none."""
-    try:
-        return time.strftime("%Y-%m-%d", time.gmtime(os.path.getmtime(
-            os.path.join(CLIENT_DIST, "checksums.txt"))))
-    except OSError:
-        return None
-
 # The pre-auth routes: a closed allowlist, anything not matched here goes through the gate. They run
 # on a machine that has no credential yet. /api/policy is here so `csa-client setup` can show the
 # redaction floor before consent; the floor says how much the server strips, not any corpus data.
@@ -1782,7 +1773,6 @@ class Handler(BaseHTTPRequestHandler):
                              # only a single-workspace server can say before sign-in
                              "archive_days": archive.retention_days(sole) if sole else None,
                              "base_url": self._base_url(),     # null: /install would refuse with 421
-                             "client_published": _client_published(),
                              # from this browser's own invite cookie: tells its holder what the link said
                              "join_email": join and join["email"],
                              "join_org": join and _org_name(join["org_id"]),

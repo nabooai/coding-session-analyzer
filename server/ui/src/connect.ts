@@ -28,10 +28,15 @@ export function parseChecksums(text: string): Record<string, string> {
 /** What a machine row reads as. `created` is when setup finished; `last_used_at` is throttled to
  *  hourly server-side (orgs._touch), so a machine that just connected legitimately shows no contact
  *  yet and the copy must not read as a failure. */
-export function machineLine(m: Machine, fmtDate: (iso: string) => string): string {
-  const seen = m.last_used_at ? `last contact ${fmtDate(m.last_used_at)}` : "no contact yet";
+export function machineLine(m: Machine, fmtDate: (iso: string) => string, now = Date.now()): string {
+  const quiet = m.last_used_at ? Math.floor((now - Date.parse(m.last_used_at)) / 86_400_000) : 0;
+  const seen = !m.last_used_at ? "no contact yet"
+    : quiet >= QUIET_DAYS ? `quiet ${quiet} days, last contact ${fmtDate(m.last_used_at)}`
+    : `last contact ${fmtDate(m.last_used_at)}`;
   return `connected ${m.created ? fmtDate(m.created) : "recently"} · ${seen}`;
 }
+
+const QUIET_DAYS = 7;
 
 export const CONNECT = {
   nav: "Connect a machine",
@@ -67,14 +72,12 @@ export const CONNECT = {
   noChecksums: "This server publishes no checksums.txt, so nothing here can be verified against it.",
   notPublished: "not published",
   macHead: "After downloading on macOS",
-  macNote: "Line 2 applies to a browser download only, which macOS quarantines. A curl download is not quarantined and that line will say there is no such xattr, which is fine.",
+  macNote: "The xattr line is for a browser download, which macOS quarantines. After a curl download it says there is no such xattr, which is fine.",
   unsigned: "The binary is not signed by Apple.",
   mismatch: "If the hash does not match the row above, stop. Do not run it.",
   versionCheck: "Check what you installed:",
   winHead: "Windows",
   winNote: "The installer covers macOS and Linux only. On Windows, download the .exe and run setup yourself. SmartScreen warns on it, because the binary is unsigned.",
-
-  since: "On this server since",
 
   chatHead: "Claude chat",
   chatNote: "Your own plugin for Claude Desktop and claude.ai, signed in as you. Nothing leaves a chat until you type /csa:send-session there. Secrets are stripped first.",

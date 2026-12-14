@@ -115,27 +115,6 @@ def test_a_non_loopback_host_with_no_public_url_gets_no_installer_line(http, mon
     assert forged._base_url() is None, "a non-loopback Host with no CSA_PUBLIC_URL names no base"
 
 
-def test_client_published_is_the_date_the_binaries_landed_here(http, tmp_path, monkeypatch):
-    call, _ = http
-    dist = tmp_path / "client-dist"
-    monkeypatch.setattr(apiserver, "CLIENT_DIST", str(dist))   # a box that publishes nothing
-    assert call("/api/auth-config")[1]["client_published"] is None, "no release dir: say nothing"
-
-    dist.mkdir()
-    (dist / "checksums.txt").write_text("%s  csa-client-linux-amd64\n" % ("a" * 64))
-    monkeypatch.setattr(apiserver, "CLIENT_DIST", str(dist))
-    published = call("/api/auth-config")[1]["client_published"]
-    assert published and len(published) == 10 and published.count("-") == 2, published
-
-    # Not cached: an operator drops new files into a bind-mount, and a stale answer would outlive them.
-    (dist / "checksums.txt").write_text("%s  csa-client-linux-amd64\n" % ("b" * 64))
-    import os
-    import time
-    old = time.time() - 86400 * 3
-    os.utime(dist / "checksums.txt", (old, old))
-    assert call("/api/auth-config")[1]["client_published"] != published, "re-read, never memoised"
-
-
 def test_every_download_row_the_page_renders_is_a_link_that_serves(http, tmp_path, monkeypatch):
     """#/connect renders one row per asset in connect.ts's ASSETS, each linking /latest/<name>. A row
     whose href 404s is a dead link on the one page that exists to hand out a binary."""
