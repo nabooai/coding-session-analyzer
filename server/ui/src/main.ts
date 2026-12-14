@@ -4474,7 +4474,7 @@ function barChart(labels: string[], series: { name: string; color: string }[], r
 
 void sidebar;
 void renderSearchHome;
-document.documentElement.removeAttribute("data-theme");
+document.documentElement.setAttribute("data-theme", "light");
 void boot();
 
 // --- Memory's Graph view, rules in the feed, the Sessions pane -------------------------------------
