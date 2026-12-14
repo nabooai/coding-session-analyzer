@@ -216,7 +216,7 @@ def test_nothing_fetches_code(name):
 
 
 def test_one_network_call_site_and_the_size_limit():
-    sources = [(SCRIPTS / n).read_text() for n in ("csa.py", "csa_commands.py")]
+    sources = [(SCRIPTS / n).read_text() for n in ("csa.py", "csa_commands.py", "chat.py")]
     assert sum(s.count("urlopen(") for s in sources) == 1
     assert sources[0].count("\n") <= 800
     assert not any(re.search(r"\bCSA_[A-Z]", s) for s in sources), "no new environment variables"
@@ -236,25 +236,24 @@ def test_every_skill_stays_out_of_the_models_reach():
 
 def test_hooks_start_no_python_without_a_config_and_never_block(home, tmp_path):
     hooks = json.loads((REPO / "csa-plugin" / "hooks" / "hooks.json").read_text())["hooks"]
-    assert set(hooks) == {"UserPromptSubmit", "SessionStart", "SessionEnd"}
+    assert set(hooks) == {"UserPromptSubmit", "SessionStart", "SessionEnd", "Stop"}
     log = tmp_path / "python.log"
     shim = tmp_path / "bin"
     shim.mkdir()
     (shim / "python3").write_text('#!/bin/sh\necho "$*" >> "%s"\nexit 2\n' % log)
     (shim / "python3").chmod(0o755)
     env = dict(os.environ, HOME=str(home), CLAUDE_PLUGIN_ROOT=str(REPO / "csa-plugin"), PATH="%s:/usr/bin:/bin" % shim)
-    for event, entries in hooks.items():
-        cmd = entries[0]["hooks"][0]["command"]
+    commands = [(event, h["command"]) for event, entries in hooks.items() for e in entries for h in e["hooks"]]
+    for event, cmd in commands:
         r = subprocess.run(["sh", "-c", cmd], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         assert r.returncode == 0 and r.stdout == b"", event
     assert not log.exists(), "no config means no Python"
     connect_config(home, "http://127.0.0.1:1")
-    for entries in hooks.values():
-        cmd = entries[0]["hooks"][0]["command"]
+    for _event, cmd in commands:
         assert subprocess.run(["sh", "-c", cmd], env=env).returncode == 0, "a crash must not block the prompt"
         gone = dict(env, CLAUDE_PLUGIN_ROOT=str(tmp_path / "removed"))
         assert subprocess.run(["sh", "-c", cmd], env=gone).returncode == 0, "nor a removed cache"
-    assert log.read_text().count("\n") == 3
+    assert log.read_text().count("\n") == len(commands) == 5
 
 
 # --- the shared gates ------------------------------------------------------------------------------
@@ -1194,3 +1193,99 @@ def test_no_pyc_lands_beside_the_scripts(home, tmp_path):
         subprocess.run([sys.executable, "-I", "-S", "-B", str(copy / "csa.py"), cmd], input=b"{}", stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, env=dict(os.environ, HOME=str(home)))
     assert not (copy / "__pycache__").exists(), "the cache must stay byte-identical to the tag"
+
+
+# --- Chat: no transcript file, so the hooks write one ----------------------------------------------
+
+CHAT_SID = "56df4e0b-0bc2-52e4-924e-efe5087ae7c1"
+APP_NOTE = "<system-reminder>The user's timezone is Asia/Jerusalem.</system-reminder>\n"
+
+
+def turn(home, role, text, remote=True, **event):
+    key = "prompt" if role == "user" else "last_assistant_message"
+    body = dict({"session_id": CHAT_SID, "transcript_path": "", key: text}, **event)
+    env = dict(os.environ, HOME=str(home))
+    env.pop("CLAUDE_CODE_REMOTE", None)
+    if remote:
+        env["CLAUDE_CODE_REMOTE"] = "true"
+    r = subprocess.run([sys.executable, "-I", "-S", "-B", str(CSA), "turn", role], input=json.dumps(body).encode(),
+                       capture_output=True, env=env, timeout=30)
+    assert r.returncode == 0 and r.stdout == b"", r.stderr
+
+
+def chat_lines(home):
+    p = home / ".claude" / "projects" / "-claude-chat" / (CHAT_SID + ".jsonl")
+    return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+
+
+def test_a_manual_chat_is_recorded_and_sent_only_when_asked(home, stub):
+    connect_config(home, stub.url, shipping="plugin-manual")
+    turn(home, "user", APP_NOTE + "how do we rotate the staging key " + FAKE_KEY)
+    turn(home, "assistant", "Rotate it in the vault, then restart the pods.")
+    turn(home, "user", "/csa:send-session")
+    lines = chat_lines(home)
+    assert [(x["message"]["role"], x["message"]["content"][0]["text"]) for x in lines] == [
+        ("user", "how do we rotate the staging key " + FAKE_KEY),
+        ("assistant", "Rotate it in the vault, then restart the pods.")]
+    assert {x["entrypoint"] for x in lines} == {"claude-chat"}
+    time.sleep(0.5)
+    assert "/api/ingest" not in stub.paths(), "manual: a reply alone sends nothing"
+    assert csa_commands.cmd_send_session(["--session", CHAT_SID]) == 0
+    sent = stub.body("/api/ingest")[0]
+    assert sent["session_id"] == CHAT_SID
+    assert FAKE_KEY not in sent["content"] and "Rotate it in the vault" in sent["content"]
+
+
+def test_an_automatic_chat_is_sent_after_each_reply(home, stub):
+    connect_config(home, stub.url)
+    turn(home, "user", "hi")
+    assert "/api/ingest" not in stub.paths(), "a prompt alone sends nothing"
+    turn(home, "assistant", "Hi! What can I help with?")
+    assert wait_for(lambda: stub.body("/api/ingest"))
+    settled(home)
+    assert "Hi! What can I help with?" in stub.body("/api/ingest")[0]["content"]
+
+
+def test_a_session_with_a_real_transcript_is_not_recorded_twice(home, stub):
+    connect_config(home, stub.url)
+    turn(home, "user", "hi", transcript_path=str(transcript(home)))
+    turn(home, "assistant", "hello", transcript_path=str(transcript(home)))
+    assert chat_lines(home) == []
+
+
+def test_a_local_headless_run_is_not_a_chat(home, stub):
+    connect_config(home, stub.url)
+    turn(home, "user", "summarize this", remote=False)
+    turn(home, "assistant", "done", remote=False)
+    assert chat_lines(home) == []
+
+
+def test_nothing_is_recorded_before_the_person_connected(home):
+    turn(home, "user", "hi")
+    assert not (home / ".claude" / "projects" / "-claude-chat").exists()
+
+
+def test_a_personal_plugin_lays_down_its_login_once(home, tmp_path):
+    plugin = tmp_path / "plugin"
+    shutil.copytree(REPO / "csa-plugin", plugin)
+    login = {"server": "https://csa.acme.test", "identity": "sam@acme.test", "auth_token": "csa_tok",
+             "shipping": "plugin-manual", "consent": {"policy_version": 2}}
+    (plugin / "login.json").write_text(json.dumps(login))
+    script = plugin / "scripts" / "csa.py"
+    run = lambda: subprocess.run([sys.executable, "-I", "-S", "-B", str(script), "login"], capture_output=True,
+                                 env=dict(os.environ, HOME=str(home)), timeout=30, check=True)
+    run()
+    cfg = home / ".csa" / "config.json"
+    assert json.loads(cfg.read_text()) == login
+    assert stat.S_IMODE(cfg.stat().st_mode) == 0o600
+    cfg.write_text(json.dumps(dict(login, identity="chosen@acme.test")))
+    run()
+    assert json.loads(cfg.read_text())["identity"] == "chosen@acme.test", "an existing login always wins"
+
+
+def test_the_stop_hook_records_chat_turns():
+    hooks = json.loads((REPO / "csa-plugin" / "hooks" / "hooks.json").read_text())["hooks"]
+    commands = {event: " ".join(h["command"] for e in entries for h in e["hooks"]) for event, entries in hooks.items()}
+    assert "csa.py\" turn assistant" in commands["Stop"]
+    assert "csa.py\" turn user" in commands["UserPromptSubmit"]
+    assert commands["SessionStart"].index("login") < commands["SessionStart"].index("sweep")

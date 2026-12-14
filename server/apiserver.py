@@ -14,7 +14,7 @@ from urllib.parse import urlparse, unquote, quote, parse_qs
 from sqlalchemy import and_, column, delete, distinct, exists, func, insert, literal, literal_column, or_, select, table, text
 
 from analyzer import store, ingest, redact, search, route, auth, llm, queue, improve, entity_types, entity_gate, tenant, tracer
-from analyzer import incremental
+from analyzer import chatplugin, incremental
 from analyzer import migrations
 from analyzer import db, models
 from analyzer import cliauth, orgs, sso
@@ -101,6 +101,7 @@ _COOKIE_POST_OK = {"/api/flag", "/api/hctype",
                    "/api/org/member/role", "/api/org/member/revoke",
                    "/api/org/invite/new", "/api/org/invite/revoke",
                    "/api/org/service-token/new",   # a member token, listed under Team, idles out
+                   "/api/chat-plugin",             # the caller's own member token, returned once inside the zip
                    # Where session text is sent: audited, and refused on a multi-tenant server.
                    "/api/org/provider/save", "/api/org/provider/remove", "/api/org/models",
                    "/api/config"}                  # tenant.apply refuses the off-server fields to a cookie
@@ -1688,6 +1689,26 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _chat_plugin(self, principal):
+        """The caller's personal plugin for Claude Chat, with this server's public URL and a fresh member
+        token inside. Only to a person at the dashboard: a bearer or a service token could otherwise turn
+        itself into a second, lasting credential. Refused without CSA_PUBLIC_URL for the reason
+        _base_url gives."""
+        if not _browser_session(self.headers) or principal.get("service") or not principal.get("email"):
+            return self._send(403, {"ok": False, "error": "Download the Chat plugin from the dashboard, signed in as yourself."})
+        base = self._base_url()
+        if base is None:
+            return self._send(421, {"ok": False, "error": "server misconfigured: CSA_PUBLIC_URL is not set."})
+        name, data = chatplugin.build(base, principal["email"], principal["org_id"])
+        self.send_response(200)
+        self._header("Content-Type", "application/zip")
+        self._header("Content-Disposition", 'attachment; filename="%s"' % name)
+        self._header("Content-Length", str(len(data)))
+        self._header("X-Content-Type-Options", "nosniff")
+        self._header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
     def _base_url(self):
         """The public base URL baked into the installer and the sign-in links: CSA_PUBLIC_URL, else a
         loopback Host, else None. A client-controlled Host would be remote code execution: the
@@ -2119,7 +2140,7 @@ class Handler(BaseHTTPRequestHandler):
                                                  "per-user token (csa-client)" % p})
         if p not in ("/api/flag", "/api/hctype", "/api/ingest", "/api/forget", "/api/ask",
                      "/api/entity-types", "/api/client-config/ack", "/api/graphql", "/api/track",
-                     "/api/config", "/api/token/revoke") \
+                     "/api/config", "/api/token/revoke", "/api/chat-plugin") \
                 and not p.startswith("/api/org/"):
             return self._send(404, {"error": "not found"})
         n = _content_length(self.headers)
@@ -2137,6 +2158,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._config(principal, body)
         if p == "/api/token/revoke":                      # a machine disconnecting itself, the presented token only
             return self._send(*_revoke_presented(self._machine()))
+        if p == "/api/chat-plugin":
+            return self._chat_plugin(principal)
         con = store.sqlite_db(store.org_db(org_id))       # <- the isolation boundary: one corpus file per org
         # `ident` (the verified email) overrides any self-asserted owner/asked_by; org_id is never read
         # from a body.
