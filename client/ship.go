@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -172,10 +173,19 @@ func markRefused(sid string, size int64) {
 	}
 }
 
+// refusedTTL: a refusal is reconsidered after a week, so a server whose limit was raised (or a proxy
+// that was fixed) gets those transcripts. One attempt per transcript per week is cheap.
+const refusedTTL = 7 * 24 * time.Hour
+
 // refusedAt reports whether a transcript of this size is still at or past the size it was refused at.
-// A smaller file (rewritten) clears the marker and may be tried again.
+// A smaller file (rewritten) or an expired refusal clears the marker and may be tried again.
 func refusedAt(sid string, size int64) bool {
-	b, err := os.ReadFile(refusedMarkerPath(sid))
+	p := refusedMarkerPath(sid)
+	if fi, err := os.Stat(p); err == nil && time.Since(fi.ModTime()) > refusedTTL {
+		_ = os.Remove(p)
+		return false
+	}
+	b, err := os.ReadFile(p)
 	if err != nil {
 		return false
 	}
@@ -282,6 +292,15 @@ func shipOne(server, sid, path string) (shipped, down bool) {
 // unconfigured, unconsented, identity drift, bad input, excluded, unchanged, or transport
 // failure. It never prompts and never writes stdout.
 func runShip(stdin io.Reader) {
+	// SessionEnd ships are not otherwise bounded: closing twenty sessions starts twenty children, each
+	// holding up to a few copies of a 32 MB transcript. Two run at once; the rest wait their turn, and
+	// one that waits too long leaves its session to the next sweep, which ships anything past its marker.
+	unlock, ok := lockAny(shipSlotPaths(), shipSlotWait)
+	if !ok {
+		log.Printf("ship: other ships are still running; the next session start will send this one")
+		return
+	}
+	defer unlock()
 	server := shipGate()
 	if server == "" {
 		return
@@ -351,6 +370,41 @@ var (
 	sweepAttempts = 3
 	sweepBackoff  = []time.Duration{5 * time.Second, 20 * time.Second}
 )
+
+// shipSlots SessionEnd ships may run at once, and how long one waits for a slot.
+const shipSlots = 2
+
+var shipSlotWait = 5 * time.Minute
+
+func shipSlotPaths() []string {
+	home, _ := os.UserHomeDir()
+	var ps []string
+	for i := 0; i < shipSlots; i++ {
+		ps = append(ps, filepath.Join(home, ".csa", fmt.Sprintf("ship-%d.lock", i)))
+	}
+	return ps
+}
+
+// lockAny takes the first free lock of `paths`, polling until `wait` runs out.
+func lockAny(paths []string, wait time.Duration) (func(), bool) {
+	deadline := time.Now().Add(wait)
+	for {
+		for _, p := range paths {
+			if unlock, ok := lockSweep(p); ok {
+				releaseOnExit.Store(&unlock)
+				return func() { releaseOnExit.Store(nil); unlock() }, true
+			}
+		}
+		if time.Now().After(deadline) {
+			return nil, false
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// releaseOnExit is the lock the hard-exit watchdog (main.go) must free before os.Exit: on Windows the
+// lock is a file, which an exit does not remove.
+var releaseOnExit atomic.Pointer[func()]
 
 // sweepLockPath: one sweep per user at a time. Every SessionStart (start, resume, compact, clear)
 // fires one, and several open Claude Code sessions fire them together; they all want the same work.
@@ -621,7 +675,8 @@ func runSweep(stdin io.Reader) {
 	if !ok {
 		return // another sweep is running; it is doing this same work
 	}
-	defer unlock()
+	releaseOnExit.Store(&unlock)
+	defer func() { releaseOnExit.Store(nil); unlock() }()
 	server := shipGate()
 	if server == "" {
 		return
@@ -698,7 +753,7 @@ func runSweep(stdin io.Reader) {
 			tooLarge++ // logged once, when it was refused; never read again at this size
 		default:
 			failed++ // a real transport/server failure, not "already sent" or "excluded"
-			if down || tlsFailed || authFailed {
+			if down || tlsFailed || authFailed || localFailed {
 				// The server is the problem, and every further send would wait on it the same way.
 				log.Printf("ship: the server is not taking sessions right now; the sweep stops here")
 				stopped = true

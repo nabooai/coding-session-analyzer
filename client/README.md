@@ -71,7 +71,7 @@ already agreed to ship.
 | `~/.claude.json` | the `csa` MCP server, so Claude can call `ask`, `fact` and `flag` |
 | `~/.csa/shipped/` | one marker per shipped session, so nothing ships twice |
 | `~/.csa/refused/` | one marker per transcript too large to send even compacted (or refused with a 413), holding the size it was refused at, so it is never read or sent again at that size |
-| `~/.csa/sweep.lock` | held while a `SessionStart` catch-up runs, so only one runs at a time |
+| `~/.csa/sweep.lock`, `~/.csa/ship-0.lock`, `ship-1.lock` | held while a catch-up or a ship runs: one catch-up and two ships at a time |
 
 Shipping is asynchronous: a hook hands the upload to a background process and returns in
 milliseconds. A session reaches the server shortly after it ends.
@@ -90,7 +90,7 @@ command output), images and repeated content are cut down to what the server rea
 replies and reasoning, tool names and inputs, decisions, identifier URLs, timestamps and project.
 It streams from disk a line at a time, so a 100 MB transcript costs tens of MB of memory. A
 transcript still over the limit after that is skipped, logged once in `~/.csa/ship.log`, and
-left alone until it shrinks.
+left alone until it shrinks, or for a week.
 
 The ambient recall skips short or contentless prompts, and skips the prompt entirely if a secret
 survives redaction. Teammates see the facts and quotes drawn from what ships, and you and workspace admins can

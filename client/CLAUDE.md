@@ -29,7 +29,8 @@ command exists to set up, scope, inspect or undo that. User docs: [README.md](RE
   reads (`compact.go`); one that still does not fit, or gets a 413, is not sent again while it is at least the
   refused size (the watcher in memory, `ship`/`--sweep` in `~/.csa/refused/`).
 - **A hook process stays small and ends.** Nothing reads a transcript over the cap whole; one sweep runs at
-  a time (`~/.csa/sweep.lock`); a sweep retries a failing server `sweepAttempts` times and then stops, and
+  a time (`~/.csa/sweep.lock`) and two SessionEnd ships (`~/.csa/ship-N.lock`); every ship child exits at
+  `sweepHardLimit`; a sweep retries a failing server `sweepAttempts` times and then stops, and
   exits at `sweepHardLimit` whatever it is doing.
 - **A hook never makes the user wait on the server.** `ship` and `ship --sweep` re-exec into a
   detached child (`shipDetach`) and return in milliseconds. Only `hook` (recall) waits, inside its

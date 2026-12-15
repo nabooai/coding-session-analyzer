@@ -92,8 +92,8 @@ func TestSweepRemembersA413(t *testing.T) {
 	p := writeTestTranscript(t, home, "sess-413", `{"message":{"role":"user","content":"hi"}}`)
 
 	runSweep(strings.NewReader(`{}`))
-	if stub.count() != 1 {
-		t.Fatalf("first sweep posted %d times, want 1", stub.count())
+	if stub.count() != 2 { // the whole body, then one compacted try
+		t.Fatalf("first sweep posted %d times, want 2", stub.count())
 	}
 	if _, err := os.Stat(refusedMarkerPath("sess-413")); err != nil {
 		t.Fatalf("no refused marker after a 413: %v", err)
@@ -102,7 +102,7 @@ func TestSweepRemembersA413(t *testing.T) {
 	appendTo(t, p, `{"message":{"role":"assistant","content":"more"}}`+"\n")
 	runSweep(strings.NewReader(`{}`))
 	runShip(strings.NewReader(`{"session_id":"sess-413","transcript_path":` + string(mustJSON(t, p)) + `}`))
-	if stub.count() != 1 {
+	if stub.count() != 2 {
 		t.Fatalf("a refused transcript was sent again (%d posts): it is at least the refused size", stub.count())
 	}
 
@@ -111,8 +111,166 @@ func TestSweepRemembersA413(t *testing.T) {
 		t.Fatal(err)
 	}
 	runSweep(strings.NewReader(`{}`))
-	if stub.count() != 2 {
+	if stub.count() != 4 {
 		t.Fatalf("a transcript smaller than its refused size was not retried (%d posts)", stub.count())
+	}
+
+	// A refusal expires, so a raised server limit gets the transcript after all.
+	old := time.Now().Add(-refusedTTL - time.Hour)
+	if err := os.Chtimes(refusedMarkerPath("sess-413"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	runSweep(strings.NewReader(`{}`))
+	if stub.count() != 6 {
+		t.Fatalf("an expired refusal was not retried (%d posts)", stub.count())
+	}
+}
+
+// A 413 below our own cap (a proxy, a server with a lower limit) gets one compacted try before any
+// refusal: compaction usually fits.
+func TestA413OnTheWholeBodyGetsACompactedTry(t *testing.T) {
+	var mu sync.Mutex
+	var sizes []int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/ingest" {
+			fmt.Fprint(w, `{"ok":true}`)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		sizes = append(sizes, len(b))
+		mu.Unlock()
+		if len(b) > 8<<10 { // a proxy with an 8 KB limit
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			return
+		}
+		fmt.Fprint(w, `{"ok":true}`)
+	}))
+	defer srv.Close()
+	home := sweepHome(t, srv.URL)
+	var b strings.Builder
+	for i := 0; i < 20; i++ {
+		fmt.Fprintf(&b, `{"uuid":"r%d","message":{"role":"user","content":[{"type":"tool_result","content":"%s"}]}}`+"\n", i, strings.Repeat("output ", 1000))
+	}
+	b.WriteString(`{"message":{"role":"user","content":"keep me"}}`)
+	writeTestTranscript(t, home, "sess-proxy", b.String())
+	defer func(n int) { compactTiers[0].result = n }(compactTiers[0].result)
+	compactTiers[0].result = 100
+
+	runSweep(strings.NewReader(`{}`))
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sizes) != 2 || sizes[1] > 8<<10 {
+		t.Fatalf("posts of %v bytes; want the whole body refused, then one compacted body under 8 KB", sizes)
+	}
+	if _, err := os.Stat(refusedMarkerPath("sess-proxy")); err == nil {
+		t.Fatal("refused although the compacted body was accepted")
+	}
+	if _, err := os.Stat(shippedMarkerPath("sess-proxy")); err != nil {
+		t.Fatal("no shipped marker after the compacted body was accepted")
+	}
+}
+
+// SessionEnd ships are bounded too: with both slots held, another waits, then leaves the session to
+// the next sweep instead of piling up.
+func TestShipsRunTwoAtATime(t *testing.T) {
+	stub := newIngestStub(t, http.StatusOK)
+	home := sweepHome(t, stub.srv.URL)
+	p := writeTestTranscript(t, home, "sess-end", `{"message":{"role":"user","content":"hi"}}`)
+	var unlocks []func()
+	for _, sp := range shipSlotPaths() {
+		u, ok := lockSweep(sp)
+		if !ok {
+			t.Fatal("slot busy in a fresh home")
+		}
+		unlocks = append(unlocks, u)
+	}
+	defer func(d time.Duration) { shipSlotWait = d }(shipSlotWait)
+	shipSlotWait = 100 * time.Millisecond
+	ev := `{"session_id":"sess-end","transcript_path":` + string(mustJSON(t, p)) + `}`
+	runShip(strings.NewReader(ev))
+	if stub.count() != 0 {
+		t.Fatalf("a third concurrent ship ran (%d posts)", stub.count())
+	}
+	unlocks[1]()
+	runShip(strings.NewReader(ev))
+	if stub.count() != 1 {
+		t.Fatalf("a ship with a free slot did not run (%d posts)", stub.count())
+	}
+	unlocks[0]()
+}
+
+// A full disk is this machine's problem: no refusal is recorded, and the sweep stops at the first
+// failure instead of compacting every big transcript to fail the same way.
+func TestADiskFailureStopsTheSweepAndRefusesNothing(t *testing.T) {
+	stub := newIngestStub(t, http.StatusOK)
+	home := sweepHome(t, stub.srv.URL)
+	defer func(n int64) { ingestLimit = n }(ingestLimit)
+	ingestLimit = 1 << 10
+	for i := 0; i < 4; i++ {
+		writeTestTranscript(t, home, fmt.Sprintf("sess-disk-%d", i), strings.Repeat(`{"message":{"role":"user","content":"x"}}`+"\n", 60))
+	}
+	csa := filepath.Join(home, ".csa")
+	if err := os.Chmod(csa, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(csa, 0o700)
+	t.Setenv("TMPDIR", filepath.Join(home, "no-such-dir"))
+	defer func() { localFailed = false }()
+	logs := captureLog(t)
+	runSweep(strings.NewReader(`{}`))
+	if n := strings.Count(logs.String(), "this machine's disk"); n != 1 {
+		t.Fatalf("%d disk failures logged, want 1 (stop at the first):\n%s", n, logs)
+	}
+	if stub.count() != 0 {
+		t.Fatalf("%d posts", stub.count())
+	}
+	for i := 0; i < 4; i++ {
+		if _, err := os.Stat(refusedMarkerPath(fmt.Sprintf("sess-disk-%d", i))); err == nil {
+			t.Fatal("a disk failure was recorded as a refusal")
+		}
+	}
+}
+
+// Code is full of <, > and &. json.Marshal writes each as six bytes; the body must not.
+func TestBodiesAreNotHTMLEscaped(t *testing.T) {
+	body, err := wholeBody(writeTestTranscript(t, t.TempDir(), "s", `{"message":{"role":"user","content":"if a < b && c > d {}"}}`),
+		"s", "o", "secrets", redactPolicy{Mode: "secrets"})
+	if err != nil || body == nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(body, []byte(`\u003c`)) || bytes.Contains(body, []byte(`\u0026`)) {
+		t.Fatalf("HTML-escaped body: %s", body)
+	}
+}
+
+// One line of millions of tiny objects, or an input that is one long array of numbers, has no string
+// for a cap to cut; both are bounded on their own.
+func TestPathologicalStructureIsBounded(t *testing.T) {
+	c := newCompactor(compactTiers[0])
+	nums := make([]string, 5000)
+	for i := range nums {
+		nums[i] = fmt.Sprint(i)
+	}
+	ev, ok := c.event([]byte(`{"message":{"role":"assistant","content":[{"type":"tool_use","name":"X","input":{"v":[` + strings.Join(nums, ",") + `]}}]}}`))
+	if !ok || len(ev) > 4000 || !bytes.Contains(ev, []byte("more items cut")) {
+		t.Fatalf("array not capped (%d bytes): %.200s", len(ev), ev)
+	}
+	if !json.Valid(ev) {
+		t.Fatalf("capped array is not JSON: %.200s", ev)
+	}
+
+	dir := t.TempDir()
+	p := filepath.Join(dir, "s.jsonl")
+	blocks := strings.Repeat(`{"type":"text","text":"a"},`, maxLineObjects+10)
+	line := `{"message":{"role":"user","content":[` + strings.TrimSuffix(blocks, ",") + `]}}` + "\n" + `{"message":{"role":"user","content":"kept"}}`
+	if err := os.WriteFile(p, []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	st, err := compactInto(&out, p, redactPolicy{Mode: "secrets"}, compactTiers[0], []byte(`{"c":"`), []byte(`"}`), 1<<30)
+	if err != nil || st.skippedLongLines != 1 || !strings.Contains(out.String(), "kept") {
+		t.Fatalf("err=%v skipped=%d out=%.120q", err, st.skippedLongLines, out.String())
 	}
 }
 

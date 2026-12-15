@@ -653,6 +653,10 @@ func gateExit(pretty, plain string) {
 // tlsFailed is set when a send died on certificate verification, so `ship` can exit non-zero.
 var tlsFailed bool
 
+// localFailed is set when this machine cannot write a temp body (disk full): a sweep stops instead of
+// compacting every big transcript to fail the same way.
+var localFailed bool
+
 // authFailed is set on a 401: no retry of this process can fix it, so a sweep stops at once.
 var authFailed bool
 
@@ -695,7 +699,12 @@ func send(server, sid, path string) (ok, down, tooLarge bool) {
 			return false, false, false
 		}
 		if body != nil {
-			return post(server, sid, owner, bytes.NewReader(body), int64(len(body)))
+			ok, down, tooLarge := post(server, sid, owner, bytes.NewReader(body), int64(len(body)))
+			if !tooLarge {
+				return ok, down, false
+			}
+			// A 413 under our own cap is a proxy or a server with a lower limit. Compaction usually
+			// brings a transcript well under any of them, so it gets that one chance before a refusal.
 		}
 		// escaping or a growing file pushed it over the cap: compact it like any big transcript
 	}
@@ -704,6 +713,11 @@ func send(server, sid, path string) (ok, down, tooLarge bool) {
 		log.Printf("send %s SKIPPED: %.1f MB transcript is over the server's %d MB limit even compacted "+
 			"(not sending it while it is this large)", sid, float64(fi.Size())/(1<<20), ingestLimit>>20)
 		return false, false, true
+	}
+	if errors.Is(err, errLocalWrite) {
+		localFailed = true
+		log.Printf("send %s FAILED: %v (this machine's disk; nothing recorded, retried later)", sid, err)
+		return false, false, false
 	}
 	if err != nil {
 		log.Printf("read %s FAILED: %v (retry next scan)", sid, err)
@@ -732,7 +746,9 @@ func wholeBody(path, sid, owner, mode string, policy redactPolicy) ([]byte, erro
 	}
 	content := redactWith(policy, string(raw))
 	raw = nil
-	body, _ := json.Marshal(map[string]string{"session_id": sid, "content": content, "owner": owner, "redaction_mode": mode})
+	// No HTML escaping: json.Marshal writes each <, > and & as six bytes, which pushed code-heavy
+	// transcripts over the cap for nothing.
+	body := []byte(marshal(map[string]string{"session_id": sid, "content": content, "owner": owner, "redaction_mode": mode}))
 	if int64(len(body)) > ingestLimit {
 		return nil, nil
 	}
@@ -796,7 +812,7 @@ func post(server, sid, owner string, body io.Reader, size int64) (ok, down, tooL
 		Entities      int    `json:"entities"`
 		Error         string `json:"error"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&r); err != nil {
 		log.Printf("send %s: unreadable reply: %v (will retry)", sid, err)
 		return false, true, false
 	}
@@ -935,6 +951,8 @@ func main() {
 			runCowork(os.Args[2:])
 		case "ship":
 			if len(os.Args) > 2 && os.Args[2] == "--cowork" { // launchd's job, not a hook: nothing waits on it
+				debug.SetMemoryLimit(shipMemoryLimit)
+				hardExitAfter(sweepHardLimit)
 				runCoworkShip()
 				if tlsFailed {
 					os.Exit(exitTLS)
@@ -956,11 +974,8 @@ func main() {
 			// A ship child holds at most one redacted body; keep the heap near that, and give a sweep a
 			// hard end so no hook process can outlive its work (ship.go, sweepHardLimit).
 			debug.SetMemoryLimit(shipMemoryLimit)
+			hardExitAfter(sweepHardLimit)
 			if len(os.Args) > 2 && os.Args[2] == "--sweep" {
-				time.AfterFunc(sweepHardLimit, func() {
-					log.Printf("ship: sweep hit its %s limit; exiting. The rest waits for the next session start.", sweepHardLimit)
-					os.Exit(0)
-				})
 				runSweep(ev)
 			} else {
 				runShip(ev)
@@ -981,6 +996,17 @@ func main() {
 		return
 	}
 	runWatcher()
+}
+
+// hardExitAfter ends a ship process at `d` whatever it is doing, freeing its lock first.
+func hardExitAfter(d time.Duration) {
+	time.AfterFunc(d, func() {
+		log.Printf("ship: hit its %s limit; exiting. The rest waits for the next session start.", d)
+		if f := releaseOnExit.Load(); f != nil {
+			(*f)()
+		}
+		os.Exit(0)
+	})
 }
 
 // forgetOK decides whether a `forget` reply is a success. The server's forget() returns HTTP
@@ -1273,6 +1299,7 @@ func runRedactCheck(args []string) {
 // a crash. CSA_SERVER still overrides the configured server for dev use, but there is no
 // consent-free path and no silent default server.
 func runWatcher() {
+	debug.SetMemoryLimit(shipMemoryLimit) // long-lived: keep it near one transcript's worth
 	cfg, err := loadConfig(configPath())
 	if err != nil {
 		gateExit(fmt.Sprintf("Not set up yet. Run %s first.", cyan(selfInvocation()+" setup --server <url>")),

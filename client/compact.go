@@ -50,6 +50,18 @@ var ingestLimit int64 = maxIngestBytes
 // paste; it is skipped unread rather than parsed.
 const maxLineBytes = 8 << 20
 
+// maxLineObjects bounds how many JSON objects one line may hold before it is skipped unparsed. Decoding
+// costs ~50x the bytes for a line of millions of tiny objects (measured: 7.4 MB -> 378 MB); a real
+// event holds a few dozen. Strings inside a line escape their braces, so they do not count.
+const maxLineObjects = 20000
+
+// maxArrayItems caps an array inside a tool's input: a long array of numbers has no string to cap.
+const maxArrayItems = 200
+
+// maxSeenEvents bounds the duplicate-event set. Repeats sit close together (a resumed session
+// rewrites its recent tail), so forgetting the oldest ids costs little.
+const maxSeenEvents = 100000
+
 // compactTier is one set of caps. 0 means uncapped.
 type compactTier struct {
 	text, thinking, inputString, command, result, recall int
@@ -64,6 +76,11 @@ var compactTiers = []compactTier{
 }
 
 var errCompactTooBig = errors.New("compacted transcript is still over the server's body limit")
+
+// errLocalWrite is a failure to write the temp body (disk full, ~/.csa unwritable). It is this
+// machine's problem, not the transcript's: no refusal is recorded, and a sweep stops rather than
+// compacting every big transcript only to fail the same way.
+var errLocalWrite = errors.New("could not write the compacted body")
 
 // githubIDURL mirrors ingest.py _ID_URLS: the PR/issue/commit URLs the server pins from tool output.
 var githubIDURL = regexp.MustCompile(`https://github\.com/[\w.-]+/[\w.-]+/(?:(?:pull|issues)/\d+|commit/[0-9a-fA-F]{7,40})`)
@@ -101,7 +118,7 @@ func compactBody(path, sid, owner, mode string, policy redactPolicy, limit int64
 	for i, tier := range compactTiers {
 		f, err := compactTempFile()
 		if err != nil {
-			return nil, 0, st, err
+			return nil, 0, st, fmt.Errorf("%w: %v", errLocalWrite, err)
 		}
 		st, err = compactInto(f, path, policy, tier, prefix, suffix, limit)
 		st.tier = i + 1
@@ -122,17 +139,17 @@ func compactBody(path, sid, owner, mode string, policy redactPolicy, limit int64
 // limit leaves its file behind.
 func compactTempFile() (*os.File, error) {
 	home, _ := os.UserHomeDir()
-	dir := filepath.Join(home, ".csa")
+	dir, pattern := filepath.Join(home, ".csa"), "compact-*.tmp"
 	if os.MkdirAll(dir, 0o700) != nil {
-		return os.CreateTemp("", "csa-compact-*.tmp")
+		dir, pattern = os.TempDir(), "csa-compact-*.tmp"
 	}
-	old, _ := filepath.Glob(filepath.Join(dir, "compact-*.tmp"))
+	old, _ := filepath.Glob(filepath.Join(dir, pattern))
 	for _, p := range old {
 		if fi, err := os.Stat(p); err == nil && time.Since(fi.ModTime()) > sweepHardLimit+time.Hour {
 			_ = os.Remove(p)
 		}
 	}
-	return os.CreateTemp(dir, "compact-*.tmp")
+	return os.CreateTemp(dir, pattern)
 }
 
 func discardTemp(f *os.File) {
@@ -152,7 +169,11 @@ func (l *limitWriter) Write(p []byte) (int, error) {
 		return 0, errCompactTooBig
 	}
 	l.n += int64(len(p))
-	return l.w.Write(p)
+	n, err := l.w.Write(p)
+	if err != nil {
+		err = fmt.Errorf("%w: %v", errLocalWrite, err)
+	}
+	return n, err
 }
 
 func compactInto(out io.Writer, path string, policy redactPolicy, tier compactTier, prefix, suffix []byte, limit int64) (compactStats, error) {
@@ -175,12 +196,12 @@ func compactInto(out io.Writer, path string, policy redactPolicy, tier compactTi
 		if n > 0 {
 			st.lines++
 		}
-		if tooLong {
+		if tooLong || bytes.Count(line, []byte(`{"`)) > maxLineObjects {
 			st.skippedLongLines++
 		} else if len(bytes.TrimSpace(line)) > 0 {
 			ev, keep := c.event(line)
 			if keep {
-				esc, _ := json.Marshal(redactLine(policy, string(ev)) + "\n")
+				esc := marshal(redactLine(policy, string(ev)) + "\n")
 				if _, err := lw.Write(esc[1 : len(esc)-1]); err != nil {
 					return st, err
 				}
@@ -196,10 +217,13 @@ func compactInto(out io.Writer, path string, policy redactPolicy, tier compactTi
 	}
 	st.duplicates = c.duplicates
 	if _, err := bw.Write(suffix); err != nil {
-		return st, err
+		return st, fmt.Errorf("%w: %v", errLocalWrite, err)
 	}
 	st.outBytes = lw.n + int64(len(suffix))
-	return st, bw.Flush()
+	if err := bw.Flush(); err != nil {
+		return st, fmt.Errorf("%w: %v", errLocalWrite, err)
+	}
+	return st, nil
 }
 
 // readLineCapped returns the next line (without its newline) and how many bytes it consumed. A line
@@ -256,6 +280,9 @@ func (c *compactor) event(line []byte) ([]byte, bool) {
 		if c.seenEvents[id] {
 			c.duplicates++
 			return nil, false
+		}
+		if len(c.seenEvents) >= maxSeenEvents {
+			clear(c.seenEvents)
 		}
 		c.seenEvents[id] = true
 	}
@@ -518,8 +545,20 @@ func capValue(d *json.Decoder, b *bytes.Buffer, n int, keyCap func(string) int) 
 			b.WriteByte('}')
 		case '[':
 			b.WriteByte('[')
-			for first := true; d.More(); first = false {
-				if !first {
+			items := 0
+			for ; d.More(); items++ {
+				if items == maxArrayItems {
+					rest := 0
+					for ; d.More(); rest++ {
+						var skip json.RawMessage
+						if err := d.Decode(&skip); err != nil {
+							return err
+						}
+					}
+					fmt.Fprintf(b, `,"[csa: %d more items cut]"`, rest)
+					break
+				}
+				if items > 0 {
 					b.WriteByte(',')
 				}
 				if err := capValue(d, b, n, nil); err != nil {

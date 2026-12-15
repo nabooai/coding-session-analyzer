@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -20,9 +21,12 @@ func lockSweep(path string) (unlock func(), ok bool) {
 	if err != nil {
 		return func() {}, true
 	}
-	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
-		f.Close()
-		return nil, false
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			f.Close()
+			return nil, false
+		}
+		// A filesystem without flock (some network homes): run unlocked rather than never.
 	}
 	return func() { f.Close() }, true
 }
