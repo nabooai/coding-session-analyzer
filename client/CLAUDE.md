@@ -11,6 +11,8 @@ command exists to set up, scope, inspect or undo that. User docs: [README.md](RE
 | `setup.go` | `setup`: consent, browser authorize, hooks, MCP |
 | `init.go` | `init` (shared-token wizard, then setup's hooks), `install`/`uninstall`, `only`/`ignore`, `team`, `demo` |
 | `ship.go` | `ship` (SessionEnd) and `ship --sweep` (SessionStart), fleet directives |
+| `compact.go` | streaming compaction of a transcript over the server's body cap |
+| `lock_unix.go`, `lock_windows.go` | the single-flight lock for `ship --sweep` |
 | `hook.go` | `hook` (ambient recall) and the settings.json hook installer |
 | `cowork.go` | Claude Desktop Cowork: discovery, `cowork [pick]`, `ship --cowork` and its launchd job |
 | `config.go` | `~/.csa/config.json` and the consent predicates |
@@ -23,7 +25,12 @@ command exists to set up, scope, inspect or undo that. User docs: [README.md](RE
 - **The ingest contract:** `POST <server>/api/ingest` with `{session_id, content, owner,
   redaction_mode}`; `session_id` is the transcript's basename without `.jsonl`. The client branches
   only on HTTP status and `ok`: non-2xx retries, `{ok:false}` is logged and not retried until the
-  file grows, and a 413 is not retried by the watcher while the transcript is at least the refused size.
+  file grows. A transcript over `maxIngestBytes` (the server's `MAX_BODY`) is compacted to the fields the server
+  reads (`compact.go`); one that still does not fit, or gets a 413, is not sent again while it is at least the
+  refused size (the watcher in memory, `ship`/`--sweep` in `~/.csa/refused/`).
+- **A hook process stays small and ends.** Nothing reads a transcript over the cap whole; one sweep runs at
+  a time (`~/.csa/sweep.lock`); a sweep retries a failing server `sweepAttempts` times and then stops, and
+  exits at `sweepHardLimit` whatever it is doing.
 - **A hook never makes the user wait on the server.** `ship` and `ship --sweep` re-exec into a
   detached child (`shipDetach`) and return in milliseconds. Only `hook` (recall) waits, inside its
   3s budget.

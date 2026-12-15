@@ -150,6 +150,9 @@ CSA. Measured on the harness laptop after install, setup, three ships and an upd
 | `~/.csa/shipped/<sid>` (measured) | one marker per shipped session: the byte size shipped so far, the dedup key (`client/ship.go:96`). A `.inflight` sibling exists while a ship runs | the user | `uninstall --purge` |
 | `~/.csa/ship.log`, mode 0600 (measured) | the stderr of every detached ship and sweep: session ids, byte counts, HTTP failures, the 401 notice. Appended, never rotated by the client (`client/ship.go:29`) | the user | `uninstall --purge` |
 | `~/.csa/backfilled` | session ids the login watcher's backfill already sent (`init` flow only) | the user | `uninstall --purge` |
+| `~/.csa/refused/<sid>` | the byte size at which a transcript could not be sent (over 32 MiB even compacted, or answered 413), so no hook reads or sends it again while it is at least that size (`client/ship.go`) | the user | `uninstall --purge` |
+| `~/.csa/sweep.lock` | empty; locked while a `SessionStart` sweep runs so a second one exits at once | the user | `uninstall --purge` |
+| `~/.csa/compact-*.tmp`, mode 0600 | the redacted, compacted request body of a transcript over 32 MiB, while it uploads | the user | removed when the send ends |
 | `~/.csa/only`, `~/.csa/ignore` | project globs to index or skip (`csa-client only pick`, `csa-client ignore`) | the user | `uninstall --purge` |
 | `~/.csa/redact.deny`, `~/.csa/redact.allow` | literal terms to strip or keep on every ship | the user | `uninstall --purge` |
 | `~/.csa/directives/<id>` | how many sessions a history directive has shipped so far (`client/ship.go:367`) | the user | removed when the directive completes; `uninstall --purge` |

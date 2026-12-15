@@ -42,6 +42,16 @@ The client once gated retries on the last success, so an unreachable server mean
 tick: 25 hours of CPU in 44 hours across three watchers. The circuit breaker is whole-pipeline
 (`send()` returns `(ok, down)`, `client/main.go`). Keep any new network call behind it.
 
+## A hook that reads a transcript whole can take the machine down
+
+`ship --sweep` runs on every SessionStart (start, resume, compact, clear). Up to v0.2.7 it read each
+transcript whole, built several copies of it (string, redacted string, JSON body), and posted it; a
+413 left no marker, so the next SessionStart did it all again, and nothing stopped two sweeps running
+at once. Four 113-179 MB transcripts put two sweeps at 1.2 GB each and froze a 16 GB Mac twice
+(2026-12-15). Now: a transcript over the cap is compacted line by line (`client/compact.go`), a
+refusal is remembered on disk, one sweep runs at a time, and a sweep's retries and runtime are
+bounded. A new path that reads transcripts must stat first and never read past the cap.
+
 ## Turning on transcript archiving changes consent
 
 `tenant_config.archive_days` (a number of days, or `forever`) is read on every request by api, mcp
