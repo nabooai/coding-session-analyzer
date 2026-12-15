@@ -5,7 +5,7 @@
 
 UI flags and the MCP `flag` tool write the same reviews table, so they are one feedback channel.
 """
-import calendar, glob, json, logging, os, re, sys, threading, time
+import calendar, glob, json, logging, os, re, sys, threading, time, zlib
 import urllib.request
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -62,6 +62,35 @@ def _revoke_presented(machine):
                               "Make someone else an admin, then revoke it from Team."}
     orgs.revoke(machine["token_hash"])
     return 200, {"ok": True, "revoked": True}
+
+
+_GUNZIP_SLOTS = threading.BoundedSemaphore(2)
+
+
+def _read_body(handler, n, limit, gzip_ok=False):
+    """The request body, gunzipped when the route allows it (`gzip_ok`: /api/ingest only) and the client
+    sent `Content-Encoding: gzip` (csa-client does once /api/client-config says so: transcripts compress
+    about 8x, and a laptop's uplink was the slow part of a bulk upload). A gzip body is the one place a
+    few KB can cost the server `limit` bytes, so only the route that needs it takes one, unpacked to at
+    most `limit`, two at a time. Raises ValueError on a corrupt, truncated or multi-member stream or
+    an encoding the route does not take; returns None past the limit."""
+    raw = handler.rfile.read(n)
+    encoding = (handler.headers.get("Content-Encoding") or "").strip().lower()
+    if encoding in ("", "identity"):
+        return raw
+    if encoding != "gzip" or not gzip_ok:
+        raise ValueError("unsupported Content-Encoding")
+    with _GUNZIP_SLOTS:
+        d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        try:
+            out = d.decompress(raw, limit + 1)
+        except zlib.error as e:
+            raise ValueError("bad gzip body") from e
+        if len(out) > limit or d.unconsumed_tail:
+            return None
+        if not d.eof or d.unused_data:
+            raise ValueError("truncated or trailing gzip data")
+        return out
 
 
 def _content_length(headers):
@@ -1920,6 +1949,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True,
                                     # the client refuses to ship past the retention its user consented to
                                     "archive_days": archive.retention_days(org_id),
+                                    "gzip": True,         # POST bodies may be Content-Encoding: gzip (_read_body)
                                     "directives": fleet.for_client(m) if m else []})
         con = store.sqlite_db(store.org_db(org_id))       # <- the isolation boundary: one corpus file per org
         if p == "/api/labels":
@@ -2134,10 +2164,14 @@ class Handler(BaseHTTPRequestHandler):
                 and not p.startswith("/api/org/"):
             return self._send(404, {"error": "not found"})
         n = _content_length(self.headers)
-        if n > (1024 if p == "/api/track" else MAX_BODY):   # reject oversize without reading the body
+        limit = 1024 if p == "/api/track" else MAX_BODY
+        if n > limit:                                     # reject oversize without reading the body
             return self._send(413, {"ok": False, "error": "request body too large", "code": "payload_too_large"})
         try:
-            body = json.loads(self.rfile.read(n) or b"{}")
+            raw = _read_body(self, n, limit, gzip_ok=p == "/api/ingest")
+            if raw is None:                               # within the limit compressed, over it unpacked
+                return self._send(413, {"ok": False, "error": "request body too large", "code": "payload_too_large"})
+            body = json.loads(raw or b"{}")
             if not isinstance(body, dict):
                 raise ValueError("body must be an object")
         except (json.JSONDecodeError, ValueError, UnicodeDecodeError):

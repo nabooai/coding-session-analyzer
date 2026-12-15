@@ -6,6 +6,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -20,6 +21,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -161,9 +163,9 @@ func redactReport(p redactPolicy, s string) (string, []string) {
 	}
 	var found []string
 	seen := map[string]bool{}
-	sub := func(re *regexp.Regexp, label string) {
+	replace := func(re *regexp.Regexp, label, in string) string {
 		v := re.SubexpIndex("v")
-		s = re.ReplaceAllStringFunc(s, func(m string) string {
+		return re.ReplaceAllStringFunc(in, func(m string) string {
 			head, value, tail := "", m, ""
 			if v > 0 {
 				loc := re.FindStringSubmatchIndex(m)
@@ -182,8 +184,19 @@ func redactReport(p redactPolicy, s string) (string, []string) {
 			return head + "[REDACTED:" + label + "]" + tail
 		})
 	}
-	for _, pat := range secretPatterns {
-		sub(pat.re, pat.label)
+	sub := func(re *regexp.Regexp, label string) { s = replace(re, label, s) }
+	if redactByLine && secretsLineSafe(s) {
+		s = redactSecretsByLine(s, replace)
+		found = found[:0]
+		for _, pat := range secretPatterns { // labels in pattern order, as the whole-text pass reports them
+			if seen[pat.label] {
+				found = append(found, pat.label)
+			}
+		}
+	} else {
+		for _, pat := range secretPatterns {
+			sub(pat.re, pat.label)
+		}
 	}
 	if level >= 1 {
 		for _, pat := range privacyPatterns {
@@ -532,7 +545,15 @@ func excludedReason(sessionPath string, ignores, only []string) string {
 	return ""
 }
 
-var httpc = &http.Client{Timeout: 180 * time.Second} // server runs `claude -p` per ingest; be generous
+var httpc = &http.Client{Timeout: 180 * time.Second, // server runs `claude -p` per ingest; be generous
+	Transport: func() http.RoundTripper {
+		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.MaxIdleConnsPerHost = sweepWorkers + 1 // one kept-alive connection per concurrent upload
+		// Under the usual 75s proxy keepalive: a POST is never replayed, so reusing a connection
+		// the proxy just closed would read as "server down".
+		t.IdleConnTimeout = 60 * time.Second
+		return t
+	}()}
 
 // Set from config by runWatcher (and by runInit for its own requests); empty in tests.
 var (
@@ -541,6 +562,7 @@ var (
 	authToken      string // shared bearer secret (token auth); sent as Authorization: Bearer on every request
 	watchRoot      string // the watched projects dir; enables per-session .owner sidecars
 	redactMode     string // effective redaction mode for send(); "" -> secrets (see send)
+	gzipBodies     bool   // the server said it takes gzip bodies (config.ServerGzip)
 )
 
 // emailish: the sidecar's first line must LOOK like one email address — "TODO ping @alice"
@@ -651,14 +673,14 @@ func gateExit(pretty, plain string) {
 }
 
 // tlsFailed is set when a send died on certificate verification, so `ship` can exit non-zero.
-var tlsFailed bool
+var tlsFailed atomic.Bool
 
 // localFailed is set when this machine cannot write a temp body (disk full): a sweep stops instead of
 // compacting every big transcript to fail the same way.
-var localFailed bool
+var localFailed atomic.Bool
 
 // authFailed is set on a 401: no retry of this process can fix it, so a sweep stops at once.
-var authFailed bool
+var authFailed atomic.Bool
 
 // send reads, redacts, and POSTs one session. `ok` is false only on transport-level failure
 // (server down, bad reply) so the caller retries next scan; a decoded {ok:false} is logged and
@@ -699,7 +721,17 @@ func send(server, sid, path string) (ok, down, tooLarge bool) {
 			return false, false, false
 		}
 		if body != nil {
-			ok, down, tooLarge := post(server, sid, owner, bytes.NewReader(body), int64(len(body)))
+			var ok, down, tooLarge bool
+			if gzipBodies {
+				var gz bytes.Buffer
+				w, _ := gzip.NewWriterLevel(&gz, gzip.BestSpeed)
+				_, _ = w.Write(body)
+				_ = w.Close()
+				body = nil
+				ok, down, tooLarge = post(server, sid, owner, &gz, int64(gz.Len()), true)
+			} else {
+				ok, down, tooLarge = post(server, sid, owner, bytes.NewReader(body), int64(len(body)), false)
+			}
 			if !tooLarge {
 				return ok, down, false
 			}
@@ -708,14 +740,14 @@ func send(server, sid, path string) (ok, down, tooLarge bool) {
 		}
 		// escaping or a growing file pushed it over the cap: compact it like any big transcript
 	}
-	f, n, st, err := compactBody(path, sid, owner, mode, policy, ingestLimit)
+	f, n, st, err := compactBody(path, sid, owner, mode, policy, ingestLimit, gzipBodies)
 	if errors.Is(err, errCompactTooBig) {
 		log.Printf("send %s SKIPPED: %.1f MB transcript is over the server's %d MB limit even compacted "+
 			"(not sending it while it is this large)", sid, float64(fi.Size())/(1<<20), ingestLimit>>20)
 		return false, false, true
 	}
 	if errors.Is(err, errLocalWrite) {
-		localFailed = true
+		localFailed.Store(true)
 		log.Printf("send %s FAILED: %v (this machine's disk; nothing recorded, retried later)", sid, err)
 		return false, false, false
 	}
@@ -724,9 +756,9 @@ func send(server, sid, path string) (ok, down, tooLarge bool) {
 		return false, false, false
 	}
 	defer discardTemp(f)
-	log.Printf("send %s: compacted %.1f MB transcript to %.1f MB (tier %d, %d of %d lines kept, %d over-long lines and %d repeats dropped)",
-		sid, float64(st.inBytes)/(1<<20), float64(n)/(1<<20), st.tier, st.kept, st.lines, st.skippedLongLines, st.duplicates)
-	return post(server, sid, owner, f, n)
+	log.Printf("send %s: compacted %.1f MB transcript to %.1f MB, %.1f MB on the wire (tier %d, %d of %d lines kept, %d over-long lines and %d repeats dropped)",
+		sid, float64(st.inBytes)/(1<<20), float64(st.outBytes)/(1<<20), float64(n)/(1<<20), st.tier, st.kept, st.lines, st.skippedLongLines, st.duplicates)
+	return post(server, sid, owner, f, n, gzipBodies)
 }
 
 // wholeBody is the ordinary path: the whole transcript, redacted as one string, in one JSON body.
@@ -756,7 +788,7 @@ func wholeBody(path, sid, owner, mode string, policy redactPolicy) ([]byte, erro
 }
 
 // post sends a built /api/ingest body and reads the reply. See send for the return values.
-func post(server, sid, owner string, body io.Reader, size int64) (ok, down, tooLarge bool) {
+func post(server, sid, owner string, body io.Reader, size int64, gzipped bool) (ok, down, tooLarge bool) {
 	req, err := http.NewRequest("POST", server+"/api/ingest", body)
 	if err != nil {
 		log.Printf("send %s FAILED: %v", sid, err)
@@ -764,11 +796,14 @@ func post(server, sid, owner string, body io.Reader, size int64) (ok, down, tooL
 	}
 	req.ContentLength = size
 	req.Header.Set("Content-Type", "application/json")
+	if gzipped {
+		req.Header.Set("Content-Encoding", "gzip")
+	}
 	addAuthHeaders(req)
 	resp, err := httpc.Do(req)
 	if err != nil {
 		if certError(err) {
-			tlsFailed = true
+			tlsFailed.Store(true)
 			markTLSBroken(certAdvice(err))
 			log.Printf("send %s FAILED: %s", sid, certAdvice(err))
 			return false, true, false
@@ -776,7 +811,10 @@ func post(server, sid, owner string, body io.Reader, size int64) (ok, down, tooL
 		log.Printf("send %s FAILED: %v — server down? will retry", sid, err)
 		return false, true, false
 	}
-	defer resp.Body.Close()
+	defer func() { // drained, or the connection is not reused and every send pays a new TLS handshake
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		resp.Body.Close()
+	}()
 	// A 401 is the one non-2xx that will NEVER fix itself by retrying, and since tokens now expire
 	// on idle it is the expected end-of-life for any machine that went quiet for a while. Retrying
 	// forever behind a generic "HTTP 401 (will retry)" is how a laptop silently stops shipping for
@@ -789,7 +827,7 @@ func post(server, sid, owner string, body io.Reader, size int64) (ok, down, tooL
 		// `send` runs detached (shipDetach) — this log line reaches ~/.csa/ship.log, not the user.
 		// Mark it so the ambient hook (synchronous, on the very next prompt) can actually tell them.
 		markAuthBroken()
-		authFailed = true
+		authFailed.Store(true)
 		return false, true, false
 	}
 	if resp.StatusCode == http.StatusRequestEntityTooLarge {
@@ -953,8 +991,9 @@ func main() {
 			if len(os.Args) > 2 && os.Args[2] == "--cowork" { // launchd's job, not a hook: nothing waits on it
 				debug.SetMemoryLimit(shipMemoryLimit)
 				hardExitAfter(sweepHardLimit)
+				lowerPriority()
 				runCoworkShip()
-				if tlsFailed {
+				if tlsFailed.Load() {
 					os.Exit(exitTLS)
 				}
 				return
@@ -975,12 +1014,13 @@ func main() {
 			// hard end so no hook process can outlive its work (ship.go, sweepHardLimit).
 			debug.SetMemoryLimit(shipMemoryLimit)
 			hardExitAfter(sweepHardLimit)
+			lowerPriority()
 			if len(os.Args) > 2 && os.Args[2] == "--sweep" {
 				runSweep(ev)
 			} else {
 				runShip(ev)
 			}
-			if tlsFailed {
+			if tlsFailed.Load() {
 				os.Exit(exitTLS)
 			}
 		case "redact":

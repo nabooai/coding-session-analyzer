@@ -51,9 +51,9 @@ func TestUnreachableMessageKeepsNetworkAdviceForOtherFailures(t *testing.T) {
 func TestShipOnCertificateErrorLogsCertificateAndFlagsExit(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	tlsFailed = false
+	tlsFailed.Store(false)
 	defer func() {
-		tlsFailed = false
+		tlsFailed.Store(false)
 		ownerID, cfID, cfSecret, authToken, watchRoot, redactMode = "", "", "", "", "", ""
 	}()
 	path := filepath.Join(home, "s.jsonl")
@@ -69,7 +69,7 @@ func TestShipOnCertificateErrorLogsCertificateAndFlagsExit(t *testing.T) {
 	if ok || !down {
 		t.Errorf("send = (%v, %v), want (false, true)", ok, down)
 	}
-	if !tlsFailed {
+	if !tlsFailed.Load() {
 		t.Error("tlsFailed not set, so ship would exit 0")
 	}
 	out := buf.String()

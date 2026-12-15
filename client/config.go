@@ -62,9 +62,12 @@ type config struct {
 	// by the SessionStart sweep). Cached rather than fetched per ship because SessionEnd must not
 	// grow a network round-trip: the sweep refreshes it at least as often as sessions start, so the
 	// exposure of a retention increase is bounded by one session rather than being unbounded.
-	ServerArchiveDays int            `json:"server_archive_days,omitempty"`
-	Redaction         *redactPolicy  `json:"redaction,omitempty"` // redaction mode chosen at init; nil -> secrets
-	Consent           *consentRecord `json:"consent,omitempty"`
+	ServerArchiveDays int `json:"server_archive_days,omitempty"`
+	// ServerGzip caches /api/client-config's `gzip`: the server takes Content-Encoding: gzip bodies.
+	// An older server never says so, and gets plain bodies.
+	ServerGzip bool           `json:"server_gzip,omitempty"`
+	Redaction  *redactPolicy  `json:"redaction,omitempty"` // redaction mode chosen at init; nil -> secrets
+	Consent    *consentRecord `json:"consent,omitempty"`
 	// Shipping is "plugin" or "plugin-manual" when the Claude Code plugin owns this config, and absent
 	// when this client does. Each client ships only its own, so neither can resume on the other's consent.
 	Shipping string `json:"shipping,omitempty"`

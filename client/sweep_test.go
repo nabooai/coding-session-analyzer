@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -58,7 +60,8 @@ func sweepHome(t *testing.T, server string) string {
 	t.Setenv("HOME", home)
 	t.Cleanup(func() {
 		ownerID, cfID, cfSecret, authToken, watchRoot, redactMode = "", "", "", "", "", ""
-		tlsFailed, authFailed = false, false
+		tlsFailed.Store(false)
+		authFailed.Store(false)
 	})
 	writeTestConfig(t, home, server)
 	return home
@@ -216,11 +219,11 @@ func TestADiskFailureStopsTheSweepAndRefusesNothing(t *testing.T) {
 	}
 	defer os.Chmod(csa, 0o700)
 	t.Setenv("TMPDIR", filepath.Join(home, "no-such-dir"))
-	defer func() { localFailed = false }()
+	defer func() { localFailed.Store(false) }()
 	logs := captureLog(t)
 	runSweep(strings.NewReader(`{}`))
-	if n := strings.Count(logs.String(), "this machine's disk"); n != 1 {
-		t.Fatalf("%d disk failures logged, want 1 (stop at the first):\n%s", n, logs)
+	if n := strings.Count(logs.String(), "this machine's disk"); n < 1 || n > sweepWorkers {
+		t.Fatalf("%d disk failures logged, want 1..%d (stop at the first, in-flight uploads aside):\n%s", n, sweepWorkers, logs)
 	}
 	if stub.count() != 0 {
 		t.Fatalf("%d posts", stub.count())
@@ -354,8 +357,9 @@ func TestSweepTerminatesWhenTheServerIsDown(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the sweep did not end with the server failing")
 	}
-	if stub.count() != sweepAttempts {
-		t.Fatalf("%d ingest attempts, want %d: one session, bounded retries, then stop", stub.count(), sweepAttempts)
+	// one session's bounded retries, plus at most one attempt by each other upload already in flight
+	if n := stub.count(); n < sweepAttempts || n > sweepAttempts+sweepWorkers-1 {
+		t.Fatalf("%d ingest attempts, want %d..%d: bounded retries, then stop", n, sweepAttempts, sweepAttempts+sweepWorkers-1)
 	}
 	if _, err := os.Stat(refusedMarkerPath("sess-down-0")); err == nil {
 		t.Fatal("a 503 was recorded as a refusal; only a 413 or an uncompactable transcript is")
@@ -549,5 +553,171 @@ func TestSplitPrivateKeyIsRedacted(t *testing.T) {
 	}
 	if !strings.Contains(redactLine(p, head), `"next":"kept"`) {
 		t.Fatal("redaction ran past the end of the key's string")
+	}
+}
+
+// A server that advertises gzip gets gzip bodies, small and big; one that does not gets plain JSON.
+func TestSweepGzipsOnlyWhenTheServerSaysSo(t *testing.T) {
+	for _, advertised := range []bool{true, false} {
+		var mu sync.Mutex
+		var encodings []string
+		var contents []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/client-config" {
+				fmt.Fprintf(w, `{"archive_days":0,"gzip":%v}`, advertised)
+				return
+			}
+			var body io.Reader = r.Body
+			if r.Header.Get("Content-Encoding") == "gzip" {
+				zr, err := gzip.NewReader(r.Body)
+				if err != nil {
+					t.Errorf("bad gzip: %v", err)
+					return
+				}
+				body = zr
+			}
+			var m map[string]string
+			if err := json.NewDecoder(body).Decode(&m); err != nil {
+				t.Errorf("undecodable body: %v", err)
+			}
+			mu.Lock()
+			encodings = append(encodings, r.Header.Get("Content-Encoding"))
+			contents = append(contents, m["content"])
+			mu.Unlock()
+			fmt.Fprint(w, `{"ok":true}`)
+		}))
+		home := sweepHome(t, srv.URL)
+		defer func(n int64) { ingestLimit = n }(ingestLimit)
+		ingestLimit = 64 << 10
+		writeTestTranscript(t, home, "sess-small", `{"message":{"role":"user","content":"small one"}}`)
+		var b strings.Builder
+		for i := 0; i < 400; i++ {
+			fmt.Fprintf(&b, `{"message":{"role":"user","content":[{"type":"tool_result","content":"%s"}]}}`+"\n", strings.Repeat("out ", 200))
+		}
+		b.WriteString(`{"message":{"role":"user","content":"big one"}}`)
+		writeTestTranscript(t, home, "sess-big", b.String())
+
+		runSweep(strings.NewReader(`{}`)) // learns the capability
+		runSweep(strings.NewReader(`{}`))
+		srv.Close()
+		mu.Lock()
+		if len(encodings) != 2 {
+			t.Fatalf("advertised=%v: %d posts, want 2", advertised, len(encodings))
+		}
+		want := ""
+		if advertised {
+			want = "gzip"
+		}
+		for i, e := range encodings {
+			if e != want {
+				t.Fatalf("advertised=%v: Content-Encoding %q, want %q", advertised, e, want)
+			}
+			if !strings.Contains(contents[i], "small one") && !strings.Contains(contents[i], "big one") {
+				t.Fatalf("advertised=%v: content lost: %.80q", advertised, contents[i])
+			}
+		}
+		mu.Unlock()
+		gzipBodies = false
+	}
+}
+
+// A pass that stops at the cap is not done, even when an upload still in flight then ends refused and
+// leaves `shipped` under the cap: acking `applied` there would retire the directive with history unsent.
+func TestACappedPassNeverRetiresADirective(t *testing.T) {
+	defer func(n int) { sweepChunk = n }(sweepChunk)
+	sweepChunk = 6
+	var mu sync.Mutex
+	var acks []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/client-config":
+			fmt.Fprint(w, `{"archive_days":0,"directives":[{"id":"abc1","since":""}]}`)
+		case "/api/client-config/ack":
+			var m map[string]any
+			json.NewDecoder(r.Body).Decode(&m)
+			mu.Lock()
+			acks = append(acks, fmt.Sprint(m["status"]))
+			mu.Unlock()
+		default:
+			var m map[string]string
+			json.NewDecoder(r.Body).Decode(&m)
+			if strings.HasPrefix(m["session_id"], "big") {
+				w.WriteHeader(http.StatusRequestEntityTooLarge)
+				return
+			}
+			fmt.Fprint(w, `{"ok":true}`)
+		}
+	}))
+	defer srv.Close()
+	home := sweepHome(t, srv.URL)
+	cfg, _ := loadConfig(configPath())
+	cfg.Backfill = true
+	saveConfig(configPath(), cfg)
+	for i := 0; i < 10; i++ {
+		writeTestTranscript(t, home, fmt.Sprintf("ok-%d", i), `{"message":{"role":"user","content":"hi"}}`)
+		writeTestTranscript(t, home, fmt.Sprintf("big-%d", i), `{"message":{"role":"user","content":"hi"}}`)
+	}
+	for pass := 0; pass < 6; pass++ {
+		runSweep(strings.NewReader(`{}`))
+		mu.Lock()
+		got := slices.Clone(acks)
+		mu.Unlock()
+		sent := 0
+		for i := 0; i < 10; i++ {
+			if _, err := os.Stat(shippedMarkerPath(fmt.Sprintf("ok-%d", i))); err == nil {
+				sent++
+			}
+		}
+		if slices.Contains(got, "applied") && sent < 10 {
+			t.Fatalf("pass %d acked applied with %d of 10 sessions sent", pass, sent)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Contains(acks, "applied") {
+		t.Fatalf("never acked after every session shipped: %v", acks)
+	}
+}
+
+// One blip of 503s while three uploads are in flight costs those uploads a retry, not the pass.
+func TestABlipDoesNotEndThePass(t *testing.T) {
+	var mu sync.Mutex
+	n := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/ingest" {
+			fmt.Fprint(w, `{"ok":true}`)
+			return
+		}
+		io.Copy(io.Discard, r.Body)
+		mu.Lock()
+		n++
+		blip := n <= 3
+		mu.Unlock()
+		if blip {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		fmt.Fprint(w, `{"ok":true}`)
+	}))
+	defer srv.Close()
+	home := sweepHome(t, srv.URL)
+	for i := 0; i < 20; i++ {
+		writeTestTranscript(t, home, fmt.Sprintf("blip-%d", i), `{"message":{"role":"user","content":"hi"}}`)
+	}
+	runSweep(strings.NewReader(`{}`))
+	sent := 0
+	for i := 0; i < 20; i++ {
+		if _, err := os.Stat(shippedMarkerPath(fmt.Sprintf("blip-%d", i))); err == nil {
+			sent++
+		}
+	}
+	if sent < 20-sweepWorkers { // at most the uploads in flight during the blip stand down
+		t.Fatalf("a 503 blip ended the pass at %d of 20 sessions", sent)
+	}
+	runSweep(strings.NewReader(`{}`))
+	for i := 0; i < 20; i++ {
+		if _, err := os.Stat(shippedMarkerPath(fmt.Sprintf("blip-%d", i))); err != nil {
+			t.Fatalf("blip-%d still unsent after the next pass", i)
+		}
 	}
 }

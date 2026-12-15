@@ -193,7 +193,8 @@ jq -n --rawfile c "$F.red" --arg id "$SID" '{session_id:$id,content:$c,redaction
 ```
 
 `$SID` becomes a file name on the server: letters, digits, `.`, `_` and `-`. `--fail-with-body` makes a 401 or 413 a
-non-zero exit; without it `curl` exits 0. The body limit is 32 MiB, and a larger one gets a 413. `{"ok":true}` means queued.
+non-zero exit; without it `curl` exits 0. The body limit is 32 MiB, and a larger one gets a 413. A body may be sent with
+`Content-Encoding: gzip`; the 32 MiB limit then applies both to what is sent and to what it unpacks to. `{"ok":true}` means queued.
 Check `.ok` too: `$F` must be a Claude Code transcript with at least one user message, or the reply is HTTP 200 with
 `{"ok":false}`.
 

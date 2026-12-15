@@ -365,9 +365,11 @@ def _serve(tokens):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = "http://127.0.0.1:%d" % srv.server_address[1]
 
-    def call(path, who=None, body=None):
-        data = json.dumps(body).encode() if body is not None else None
+    def call(path, who=None, body=None, raw=None, headers=None):
+        data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
         req = urllib.request.Request(base + path, data=data, method="POST" if data else "GET")
+        for k, v in (headers or {}).items():
+            req.add_header(k, v)
         if who:
             req.add_header("Authorization", "Bearer " + tokens.get(who, who))   # a name, or a raw secret
         try:
@@ -510,3 +512,28 @@ def test_each_org_keeps_its_own_window(wd):
     assert archive.purge("acme", now=later) == 1 and archive.purge("third", now=later) == 0
     drain_loop._purge_one("third")                       # the ETL's per-org purge: never raises, ages nothing
     assert archive.get("s-third", org_id="third")
+
+
+def test_a_gzipped_ingest_is_accepted_and_a_gzip_bomb_is_refused(http, monkeypatch):
+    """csa-client gzips its bodies once /api/client-config advertises it. The decompressed size is held
+    to MAX_BODY, so compression saves bandwidth without letting a small body unpack into a large one."""
+    import gzip
+    assert http("/api/client-config", "alice")[1]["gzip"] is True
+    gz = {"Content-Encoding": "gzip", "Content-Type": "application/json"}
+    line = json.dumps({"message": {"role": "user", "content": "ship the retry fix"}})
+    body = json.dumps({"session_id": "gz-1", "content": line + "\n"}).encode()
+    code, r = http("/api/ingest", "alice", raw=gzip.compress(body), headers=gz)
+    assert code == 200 and r["ok"], r
+    monkeypatch.setattr(apiserver, "MAX_BODY", 4096)
+    bomb = gzip.compress(b'{"session_id":"gz-2","content":"' + b"a" * 100_000 + b'"}')
+    assert len(bomb) < 4096
+    code, r = http("/api/ingest", "alice", raw=bomb, headers=gz)
+    assert code == 413 and r["code"] == "payload_too_large", "a small gzip must not unpack past MAX_BODY"
+    code, r = http("/api/ingest", "alice", raw=b"not gzip at all", headers=gz)
+    assert code == 400, "a corrupt gzip body is a bad request, not a crash"
+    whole = gzip.compress(body)
+    for bad in (whole[:-12], whole + gzip.compress(b"{}"), whole + b"junk"):
+        code, r = http("/api/ingest", "alice", raw=bad, headers=gz)
+        assert code == 400, "truncated, multi-member or trailing data is refused"
+    code, r = http("/api/flag", "alice", raw=gzip.compress(b'{"fact_id":"x"}'), headers=gz)
+    assert code == 400, "only /api/ingest takes a gzip body: elsewhere a small one could cost MAX_BODY"

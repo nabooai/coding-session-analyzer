@@ -26,6 +26,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"crypto/sha1"
 	"encoding/json"
 	"errors"
@@ -110,7 +111,8 @@ type compactStats struct {
 // compactBody writes the full /api/ingest body for `path` into a temp file, compacting the transcript,
 // and returns the open file (positioned at 0) and its size. The caller closes and removes it.
 // errCompactTooBig means no tier fits under `limit`.
-func compactBody(path, sid, owner, mode string, policy redactPolicy, limit int64) (*os.File, int64, compactStats, error) {
+// gz writes it gzipped; `limit` still bounds the uncompressed body, which is what the server caps.
+func compactBody(path, sid, owner, mode string, policy redactPolicy, limit int64, gz bool) (*os.File, int64, compactStats, error) {
 	head, _ := json.Marshal(map[string]string{"session_id": sid, "owner": owner, "redaction_mode": mode})
 	prefix := append(head[:len(head)-1:len(head)-1], `,"content":"`...)
 	suffix := []byte(`"}`)
@@ -120,11 +122,23 @@ func compactBody(path, sid, owner, mode string, policy redactPolicy, limit int64
 		if err != nil {
 			return nil, 0, st, fmt.Errorf("%w: %v", errLocalWrite, err)
 		}
-		st, err = compactInto(f, path, policy, tier, prefix, suffix, limit)
+		var out io.Writer = f
+		var zw *gzip.Writer
+		if gz {
+			zw, _ = gzip.NewWriterLevel(f, gzip.BestSpeed)
+			out = zw
+		}
+		st, err = compactInto(out, path, policy, tier, prefix, suffix, limit)
 		st.tier = i + 1
+		if err == nil && zw != nil {
+			err = zw.Close()
+		}
 		if err == nil {
-			if _, err = f.Seek(0, io.SeekStart); err == nil {
-				return f, st.outBytes, st, nil
+			var size int64
+			if size, err = f.Seek(0, io.SeekEnd); err == nil {
+				if _, err = f.Seek(0, io.SeekStart); err == nil {
+					return f, size, st, nil
+				}
 			}
 		}
 		discardTemp(f)
