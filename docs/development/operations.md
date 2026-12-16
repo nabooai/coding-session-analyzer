@@ -42,6 +42,26 @@ The client once gated retries on the last success, so an unreachable server mean
 tick: 25 hours of CPU in 44 hours across three watchers. The circuit breaker is whole-pipeline
 (`send()` returns `(ok, down)`, `client/main.go`). Keep any new network call behind it.
 
+## A hook that reads a transcript whole can take the machine down
+
+`ship --sweep` runs on every SessionStart (start, resume, compact, clear). Up to v0.2.7 it read each
+transcript whole, built several copies of it (string, redacted string, JSON body), and posted it; a
+413 left no marker, so the next SessionStart did it all again, and nothing stopped two sweeps running
+at once. Four 113-179 MB transcripts put two sweeps at 1.2 GB each and froze a 16 GB Mac twice
+(2026-12-15). Now: a transcript over the cap is compacted line by line (`client/compact.go`), a
+refusal is remembered on disk, one sweep runs at a time, and a sweep's retries and runtime are
+bounded. A new path that reads transcripts must stat first and never read past the cap.
+
+## A first upload is bound by redaction, then by the server
+
+A first sweep of ~1.5K sessions took about an hour (2026-12-15). Profiled on 140 real transcripts:
+the client's secrets regexes ran at 1.1 MB/s on one core, 99% of client time, and uploads were serial
+with one sweep pass capped at 10 sessions. Now the secrets pass skips lines without its literals
+(3.9 MB/s), three uploads run at once, bodies are gzipped (the server advertises it), and a pass is
+bounded by time rather than 10 sessions. What is left is the server: `/api/ingest` parses and redacts
+in the request, in one Python process, at about 6.5 MB/s. Scaling that is a server change (a process
+pool for `ingest.load_content`, or queueing the client-redacted body and parsing in the ETL).
+
 ## Turning on transcript archiving changes consent
 
 `tenant_config.archive_days` (a number of days, or `forever`) is read on every request by api, mcp

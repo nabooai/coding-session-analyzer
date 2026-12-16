@@ -7,6 +7,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -15,6 +16,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -153,6 +156,54 @@ func releaseShip(path string) {
 	}
 }
 
+// refusedMarkerPath: ~/.csa/refused/<sid> holds the size a transcript could not be sent at: over the
+// server's body cap even compacted, or answered 413. Transcripts only grow, so while the file is at
+// least that size every send would be refused again. The watcher keeps the same rule in memory
+// (stillOversize); ship and the sweep are new processes each time, so theirs lives on disk. Without
+// it, every SessionStart re-read and re-sent the same 100+ MB transcripts and the sweeps piled up
+// until the machine ran out of memory.
+func refusedMarkerPath(sid string) string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".csa", "refused", sid)
+}
+
+func markRefused(sid string, size int64) {
+	p := refusedMarkerPath(sid)
+	if os.MkdirAll(filepath.Dir(p), 0o700) == nil {
+		_ = os.WriteFile(p, []byte(strconv.FormatInt(size, 10)), 0o600)
+	}
+}
+
+// refusedTTL: a refusal is reconsidered after a week, so a server whose limit was raised (or a proxy
+// that was fixed) gets those transcripts. One attempt per transcript per week is cheap.
+const refusedTTL = 7 * 24 * time.Hour
+
+// refusedAt reports whether a transcript of this size is still at or past the size it was refused at.
+// A smaller file (rewritten) or an expired refusal clears the marker and may be tried again.
+func refusedAt(sid string, size int64) bool {
+	p := refusedMarkerPath(sid)
+	if fi, err := os.Stat(p); err == nil && time.Since(fi.ModTime()) > refusedTTL {
+		_ = os.Remove(p)
+		return false
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return false
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+	if err == nil && size >= n {
+		return true
+	}
+	_ = os.Remove(refusedMarkerPath(sid))
+	return false
+}
+
+// sessionRefused is refusedAt for a path, for callers that only learn shipOne returned false.
+func sessionRefused(sid, path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && refusedAt(sid, fi.Size())
+}
+
 // shipGate: the config/consent/identity checks every shipping path must clear, plus the request
 // context send() reads from globals. Returns the server URL, or "" when this machine must not ship.
 // Extracted from runShip so `ship --sweep` cannot accidentally ship on weaker terms than SessionEnd
@@ -181,6 +232,7 @@ func shipGate() string {
 	cfID, cfSecret = cfg.CFID, cfg.CFSecret
 	authToken = resolveAuthToken(cfg.AuthToken)
 	redactMode = cfg.redactionMode()
+	gzipBodies = cfg.ServerGzip
 	if cfg.Delegated {
 		home, _ := os.UserHomeDir()
 		watchRoot = env("CSA_ROOT", filepath.Join(home, ".claude", "projects"))
@@ -213,7 +265,7 @@ func shipOne(server, sid, path string) (shipped, down bool) {
 		last, _ := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
 		return fi.Size() <= last
 	}
-	if alreadySent() {
+	if alreadySent() || refusedAt(sid, fi.Size()) {
 		return false, false
 	}
 	// The marker only closes the window AFTER send() returns; claimShip closes it DURING (see there).
@@ -222,10 +274,14 @@ func shipOne(server, sid, path string) (shipped, down bool) {
 		return false, false // another ship of this session is mid-POST — it will write the marker
 	}
 	defer releaseShip(claim)
-	if alreadySent() { // re-check under the claim: the ship we raced may have finished between the two
+	if alreadySent() || refusedAt(sid, fi.Size()) { // re-check under the claim: the ship we raced may have finished between the two
 		return false, false
 	}
-	if ok, down, _ := send(server, sid, path); !ok {
+	ok, down, tooLarge := send(server, sid, path)
+	if tooLarge {
+		markRefused(sid, fi.Size())
+	}
+	if !ok {
 		return false, down // send() already logged the failure; exit 0 — best-effort shipping
 	}
 	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err == nil {
@@ -238,6 +294,15 @@ func shipOne(server, sid, path string) (shipped, down bool) {
 // unconfigured, unconsented, identity drift, bad input, excluded, unchanged, or transport
 // failure. It never prompts and never writes stdout.
 func runShip(stdin io.Reader) {
+	// SessionEnd ships are not otherwise bounded: closing twenty sessions starts twenty children, each
+	// holding up to a few copies of a 32 MB transcript. Two run at once; the rest wait their turn, and
+	// one that waits too long leaves its session to the next sweep, which ships anything past its marker.
+	unlock, ok := lockAny(shipSlotPaths(), shipSlotWait)
+	if !ok {
+		log.Printf("ship: other ships are still running; the next session start will send this one")
+		return
+	}
+	defer unlock()
 	server := shipGate()
 	if server == "" {
 		return
@@ -256,7 +321,7 @@ func runShip(stdin io.Reader) {
 	// The session's subagent transcripts (<session>/subagents/[workflows/<wf>/]agent-*.jsonl) end with
 	// it. Left to the sweep they queue behind sweepChunk, which a subagent-heavy day outruns.
 	for sid, s := range entries(filepath.Join(strings.TrimSuffix(in.TranscriptPath, ".jsonl"), "subagents")) {
-		if ok, _ := shipOne(server, sid, s.path); !ok && !sessionAlreadyShipped(sid, s) {
+		if ok, _ := shipOne(server, sid, s.path); !ok && !sessionAlreadyShipped(sid, s) && !sessionRefused(sid, s.path) {
 			return // excluded with its parent, or the server refused: the sweep retries the rest
 		}
 	}
@@ -287,7 +352,157 @@ func retentionPaused(cfg *config) bool {
 // with hundreds of sessions must not ship them all inside one 240s hook. The marker makes the sweep
 // resumable — each shipped session is skipped next time — so a large history drains over successive
 // SessionStarts instead of one burst.
-const sweepChunk = 10
+//
+// The sweep has run detached since shipDetach, so the 240s hook budget no longer bounds it; what
+// bounds a pass now is sweepBudget. The cap stays so one pass over a large history ends, banks its
+// progress, and lets a directive see an incomplete pass.
+var sweepChunk = 500
+
+// sweepWorkers uploads run at once. Redaction is CPU-bound per transcript and the server answers in
+// parallel, so a few in flight overlap both without competing with the user's own work.
+const sweepWorkers = 3
+
+// sweepInflightBytes bounds the raw transcript bytes held by concurrent uploads. A whole-file send
+// holds about four copies of its transcript, so this keeps the sweep near shipMemoryLimit. A transcript
+// over the cap streams through compaction and is weighed at one line's worth.
+const sweepInflightBytes = 32 << 20
+
+func sendWeight(path string) int64 {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return 1
+	}
+	if fi.Size() > ingestLimit {
+		return maxLineBytes
+	}
+	return max(fi.Size(), 1)
+}
+
+// byteBudget is a weighted semaphore. A request larger than the whole budget waits for it to drain
+// and then runs alone.
+type byteBudget struct {
+	mu   sync.Mutex
+	cond *sync.Cond
+	free int64
+	cap  int64
+}
+
+func newByteBudget(n int64) *byteBudget {
+	b := &byteBudget{free: n, cap: n}
+	b.cond = sync.NewCond(&b.mu)
+	return b
+}
+
+func (b *byteBudget) acquire(n int64) {
+	n = min(n, b.cap)
+	b.mu.Lock()
+	for b.free < n {
+		b.cond.Wait()
+	}
+	b.free -= n
+	b.mu.Unlock()
+}
+
+func (b *byteBudget) release(n int64) {
+	n = min(n, b.cap)
+	b.mu.Lock()
+	b.free += n
+	b.mu.Unlock()
+	b.cond.Broadcast()
+}
+
+// A sweep must always end. sweepBudget is when it stops starting new sends; sweepHardLimit is when the
+// process exits whatever it is doing (main.go), which bounds even a send stuck in a slow server.
+const (
+	sweepBudget    = 10 * time.Minute
+	sweepHardLimit = 20 * time.Minute
+)
+
+// shipMemoryLimit is the Go runtime's soft heap target for a ship or sweep child (main.go). The
+// largest thing one holds is a single redacted body under maxIngestBytes.
+const shipMemoryLimit = 256 << 20
+
+// sweepAttempts and sweepBackoff bound how a sweep retries a session the server failed: a few tries,
+// spaced, then the sweep ends and the next SessionStart picks it up. Variables so tests can shrink
+// the waits.
+var (
+	sweepAttempts = 3
+	sweepBackoff  = []time.Duration{5 * time.Second, 20 * time.Second}
+)
+
+// shipSlots SessionEnd ships may run at once, and how long one waits for a slot.
+const shipSlots = 2
+
+var shipSlotWait = 5 * time.Minute
+
+func shipSlotPaths() []string {
+	home, _ := os.UserHomeDir()
+	var ps []string
+	for i := 0; i < shipSlots; i++ {
+		ps = append(ps, filepath.Join(home, ".csa", fmt.Sprintf("ship-%d.lock", i)))
+	}
+	return ps
+}
+
+// lockAny takes the first free lock of `paths`, polling until `wait` runs out.
+func lockAny(paths []string, wait time.Duration) (func(), bool) {
+	deadline := time.Now().Add(wait)
+	for {
+		for _, p := range paths {
+			if unlock, ok := lockSweep(p); ok {
+				releaseOnExit.Store(&unlock)
+				return func() { releaseOnExit.Store(nil); unlock() }, true
+			}
+		}
+		if time.Now().After(deadline) {
+			return nil, false
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// releaseOnExit is the lock the hard-exit watchdog (main.go) must free before os.Exit: on Windows the
+// lock is a file, which an exit does not remove.
+var releaseOnExit atomic.Pointer[func()]
+
+// sweepLockPath: one sweep per user at a time. Every SessionStart (start, resume, compact, clear)
+// fires one, and several open Claude Code sessions fire them together; they all want the same work.
+func sweepLockPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".csa", "sweep.lock")
+}
+
+// shipWithRetry is shipOne with the sweep's bounded retry on a server failure. A 401 or a certificate
+// failure is not retried: no wait fixes those. `breaker` is shared by the sweep's concurrent uploads:
+// the first to find the server down trips it and owns the retries; the others give up at once
+// instead of each running its own retry loop against the same dead server. A retry that gets through
+// resets it.
+//
+// gaveWay says this upload stood down for another's retries: not a failure of its own, so it neither
+// counts as one nor stops the pass; the session simply waits for the next one.
+func shipWithRetry(server, sid, path string, breaker *atomic.Bool) (shipped, down, gaveWay bool) {
+	if breaker.Load() || localFailed.Load() {
+		return false, true, true
+	}
+	shipped, down = shipOne(server, sid, path)
+	if shipped || !down || tlsFailed.Load() || authFailed.Load() {
+		return shipped, down, false
+	}
+	if !breaker.CompareAndSwap(false, true) {
+		return false, true, true
+	}
+	for attempt := 2; attempt <= sweepAttempts; attempt++ {
+		time.Sleep(sweepBackoff[min(attempt-2, len(sweepBackoff)-1)])
+		if shipped, down = shipOne(server, sid, path); shipped || !down {
+			breaker.Store(false)
+			return shipped, down, false
+		}
+		if tlsFailed.Load() || authFailed.Load() {
+			break
+		}
+	}
+	return false, true, false
+}
 
 // --- fleet directives (server -> this machine) -------------------------------------------------
 // Configuration used to flow one way only: a laptop decided what it shipped and the server had no
@@ -298,7 +513,8 @@ const sweepChunk = 10
 
 // clientConfig is what the server wants this machine to do.
 type clientConfig struct {
-	ArchiveDays int `json:"archive_days"` // how long IT keeps transcripts — gated against consent
+	ArchiveDays int  `json:"archive_days"` // how long IT keeps transcripts — gated against consent
+	Gzip        bool `json:"gzip"`         // it takes gzip request bodies
 	Directives  []struct {
 		ID    string `json:"id"`
 		Since string `json:"since"` // RFC3339 floor; "" = all history
@@ -500,8 +716,9 @@ func sessionAlreadyShipped(sid string, s session) bool {
 // it without a fetch and a paused machine learns when the window comes down again.
 func refreshRetention(server string, cfg *config) (*clientConfig, bool) {
 	cc, polled := fetchClientConfig(server)
-	if polled && cc.ArchiveDays != cfg.ServerArchiveDays {
-		cfg.ServerArchiveDays = cc.ArchiveDays
+	if polled && (cc.ArchiveDays != cfg.ServerArchiveDays || cc.Gzip != cfg.ServerGzip) {
+		cfg.ServerArchiveDays, cfg.ServerGzip = cc.ArchiveDays, cc.Gzip
+		gzipBodies = cc.Gzip
 		if err := saveConfig(configPath(), cfg); err != nil {
 			log.Printf("ship: could not record the server's retention window: %v", err)
 		}
@@ -535,6 +752,12 @@ func sweepSince(cfg *config) (time.Time, bool) {
 // sweep on a fresh install would upload the user's entire ~/.claude/projects — nothing has a marker
 // yet. `init --backfill` / `setup --backfill` leave SweepFrom empty, which means "history included".
 func runSweep(stdin io.Reader) {
+	unlock, ok := lockSweep(sweepLockPath())
+	if !ok {
+		return // another sweep is running; it is doing this same work
+	}
+	releaseOnExit.Store(&unlock)
+	defer func() { releaseOnExit.Store(nil); unlock() }()
 	server := shipGate()
 	if server == "" {
 		return
@@ -580,10 +803,38 @@ func runSweep(stdin io.Reader) {
 	// `only`/`ignore` list set (csa-client only pick) that is one log line per transcript per
 	// SessionStart. Cheap when it went to /dev/null; ~92 KB a pop now that stderr is a real file.
 	ign, only := loadIgnores(ignorePath()), loadIgnores(onlyPath())
-	shipped, excluded, failed := 0, 0, 0
+	shipped, excluded, failed, tooLarge, inflight, deferred := 0, 0, 0, 0, 0, 0
+	stopped, capped := false, false
+	deadline := time.Now().Add(sweepBudget)
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	budget := newByteBudget(sweepInflightBytes)
+	slots := make(chan struct{}, sweepWorkers)
+	var breaker atomic.Bool
 	for sid, s := range entries(root) {
-		if shipped >= sweepChunk {
+		if breaker.Load() { // a worker found the server down: hear its retries out before sending more
+			wg.Wait()
+			if breaker.Load() {
+				mu.Lock()
+				stopped = true
+				mu.Unlock()
+			}
+		}
+		mu.Lock()
+		if shipped+inflight >= sweepChunk { // in-flight uploads count, or the cap overshoots
+			capped = true
+		}
+		halt := stopped || capped || localFailed.Load()
+		mu.Unlock()
+		if halt {
 			break // resumable via markers — the rest catches up on the next SessionStart
+		}
+		if time.Now().After(deadline) {
+			log.Printf("ship: sweep ran out of time; the rest waits for the next session start")
+			mu.Lock()
+			stopped = true
+			mu.Unlock()
+			break
 		}
 		if sid == current {
 			continue // its own SessionEnd will ship it; don't double-ship
@@ -595,15 +846,41 @@ func runSweep(stdin io.Reader) {
 			excluded++ // counted, not logged: one line each would be the whole disk budget
 			continue
 		}
-		if ok, _ := shipOne(server, sid, s.path); ok {
-			shipped++
-		} else if !sessionAlreadyShipped(sid, s) {
-			failed++ // a real transport/server failure, not "already sent" or "excluded"
-			if tlsFailed {
-				break // every further send fails the same handshake and would log the advice again
-			}
+		if sessionAlreadyShipped(sid, s) || sessionRefused(sid, s.path) {
+			continue // a stat and a marker read: settled sessions never take a worker
 		}
+		w := sendWeight(s.path)
+		budget.acquire(w)
+		slots <- struct{}{}
+		mu.Lock()
+		inflight++
+		mu.Unlock()
+		wg.Add(1)
+		go func(sid string, s session, w int64) {
+			defer func() { <-slots; budget.release(w); wg.Done() }()
+			ok, down, gaveWay := shipWithRetry(server, sid, s.path, &breaker)
+			mu.Lock()
+			defer mu.Unlock()
+			inflight--
+			switch {
+			case ok:
+				shipped++
+			case gaveWay:
+				deferred++ // stood down for another upload's retries; the next pass sends it
+			case sessionAlreadyShipped(sid, s):
+			case sessionRefused(sid, s.path):
+				tooLarge++ // logged once, when it was refused; never read again at this size
+			default:
+				failed++ // a real transport/server failure, not "already sent" or "excluded"
+				if (down || tlsFailed.Load() || authFailed.Load() || localFailed.Load()) && !stopped {
+					// The server is the problem, and every further send would wait on it the same way.
+					log.Printf("ship: the server is not taking sessions right now; the sweep stops here")
+					stopped = true
+				}
+			}
+		}(sid, s, w)
 	}
+	wg.Wait()
 	if shipped > 0 || excluded > 0 {
 		log.Printf("ship: swept %d catch-up session(s), %d excluded", shipped, excluded)
 	}
@@ -623,7 +900,15 @@ func runSweep(stdin io.Reader) {
 	// done. That is the honest reading — those sessions really have not arrived — and the console
 	// says which machine it is still waiting on. Closing it would be a lie that loses the data
 	// silently, which is the failure this whole ack exists to prevent.
-	incomplete := shipped >= sweepChunk || failed > 0
+	// `capped`, not `shipped >= sweepChunk`: the pass stops counting in-flight uploads, and one of those
+	// can end refused or already sent, leaving `shipped` under the cap with sessions still unsent.
+	incomplete := capped || failed > 0 || stopped || deferred > 0
+	detail := ""
+	if tooLarge > 0 {
+		// Too large even compacted: no retry can send these, so they do not hold the request open
+		// forever. The operator is told how many, rather than getting a clean "applied".
+		detail = fmt.Sprintf("%d session(s) are over the server's size limit and were not sent", tooLarge)
+	}
 	for _, id := range accepted {
 		total := directiveProgress(id) + shipped
 		if incomplete {
@@ -638,7 +923,7 @@ func runSweep(stdin io.Reader) {
 			}
 			continue
 		}
-		ackDirective(server, id, "applied", total, "")
+		ackDirective(server, id, "applied", total, detail)
 		clearDirectiveProgress(id)
 		log.Printf("fleet: finished the administrator's request. %d session(s) sent.", total)
 	}

@@ -194,6 +194,7 @@ func TestMain(m *testing.M) {
 		runShip(ev)
 		os.Exit(0)
 	}
+	sweepBackoff = []time.Duration{time.Millisecond}
 	os.Exit(m.Run())
 }
 

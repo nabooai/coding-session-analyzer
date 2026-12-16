@@ -268,7 +268,7 @@ func TestPausedMachineIgnoresDirectives(t *testing.T) {
 	}
 }
 
-// sweepChunk caps a pass at 10, but a directive can ask for months. Acking a capped pass would stop
+// sweepChunk caps a pass, but a directive can ask for months. Acking a capped pass would stop
 // the server offering the directive and strand the rest, so a capped pass banks progress instead.
 func TestCappedDirectivePassDefersItsAck(t *testing.T) {
 	f := newFleetServer(t, clientConfig{Directives: []struct {
