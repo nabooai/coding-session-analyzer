@@ -7,6 +7,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"time"
@@ -651,15 +653,27 @@ func gateExit(pretty, plain string) {
 // tlsFailed is set when a send died on certificate verification, so `ship` can exit non-zero.
 var tlsFailed bool
 
+// localFailed is set when this machine cannot write a temp body (disk full): a sweep stops instead of
+// compacting every big transcript to fail the same way.
+var localFailed bool
+
+// authFailed is set on a 401: no retry of this process can fix it, so a sweep stops at once.
+var authFailed bool
+
 // send reads, redacts, and POSTs one session. `ok` is false only on transport-level failure
 // (server down, bad reply) so the caller retries next scan; a decoded {ok:false} is logged and
 // counted as sent — the content won't change until the file grows again (mirrors etl.py).
 // `down` says the SERVER is the reason (vs this one file being unreadable): it trips the
 // watcher's backoff, which pauses the whole pipeline. A local read error must not.
-// `tooLarge` is a 413: this transcript is over the body limit and will be refused again until it
-// shrinks, so it is not sent (ok=false) and not the server's fault (down=false).
+// `tooLarge` means this transcript cannot be sent at its current size: compaction (compact.go) could
+// not bring it under maxIngestBytes, or the server still answered 413. It is not sent (ok=false) and
+// it is not the server's fault (down=false).
+//
+// Memory: a transcript whose raw size is under the cap is read whole (at most maxIngestBytes, read
+// through a limit so a file growing under us cannot be read past it). Anything bigger is never read
+// whole: it is compacted a line at a time into a temp file and streamed from there.
 func send(server, sid, path string) (ok, down, tooLarge bool) {
-	raw, err := os.ReadFile(path)
+	fi, err := os.Stat(path)
 	if err != nil {
 		log.Printf("read %s FAILED: %v (retry next scan)", sid, err)
 		return false, false, false
@@ -678,12 +692,77 @@ func send(server, sid, path string) (ok, down, tooLarge bool) {
 		mode = "secrets"
 	}
 	policy := redactPolicy{Mode: mode, Deny: loadIgnores(denyPath()), Allow: loadIgnores(allowPath())}
-	body, _ := json.Marshal(map[string]string{"session_id": sid, "content": redactWith(policy, string(raw)), "owner": owner, "redaction_mode": mode})
-	req, err := http.NewRequest("POST", server+"/api/ingest", bytes.NewReader(body))
+	if fi.Size() <= ingestLimit {
+		body, err := wholeBody(path, sid, owner, mode, policy)
+		if err != nil {
+			log.Printf("read %s FAILED: %v (retry next scan)", sid, err)
+			return false, false, false
+		}
+		if body != nil {
+			ok, down, tooLarge := post(server, sid, owner, bytes.NewReader(body), int64(len(body)))
+			if !tooLarge {
+				return ok, down, false
+			}
+			// A 413 under our own cap is a proxy or a server with a lower limit. Compaction usually
+			// brings a transcript well under any of them, so it gets that one chance before a refusal.
+		}
+		// escaping or a growing file pushed it over the cap: compact it like any big transcript
+	}
+	f, n, st, err := compactBody(path, sid, owner, mode, policy, ingestLimit)
+	if errors.Is(err, errCompactTooBig) {
+		log.Printf("send %s SKIPPED: %.1f MB transcript is over the server's %d MB limit even compacted "+
+			"(not sending it while it is this large)", sid, float64(fi.Size())/(1<<20), ingestLimit>>20)
+		return false, false, true
+	}
+	if errors.Is(err, errLocalWrite) {
+		localFailed = true
+		log.Printf("send %s FAILED: %v (this machine's disk; nothing recorded, retried later)", sid, err)
+		return false, false, false
+	}
+	if err != nil {
+		log.Printf("read %s FAILED: %v (retry next scan)", sid, err)
+		return false, false, false
+	}
+	defer discardTemp(f)
+	log.Printf("send %s: compacted %.1f MB transcript to %.1f MB (tier %d, %d of %d lines kept, %d over-long lines and %d repeats dropped)",
+		sid, float64(st.inBytes)/(1<<20), float64(n)/(1<<20), st.tier, st.kept, st.lines, st.skippedLongLines, st.duplicates)
+	return post(server, sid, owner, f, n)
+}
+
+// wholeBody is the ordinary path: the whole transcript, redacted as one string, in one JSON body.
+// nil (no error) means the body would be over ingestLimit.
+func wholeBody(path, sid, owner, mode string, policy redactPolicy) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, ingestLimit+1))
+	f.Close()
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > ingestLimit {
+		return nil, nil
+	}
+	content := redactWith(policy, string(raw))
+	raw = nil
+	// No HTML escaping: json.Marshal writes each <, > and & as six bytes, which pushed code-heavy
+	// transcripts over the cap for nothing.
+	body := []byte(marshal(map[string]string{"session_id": sid, "content": content, "owner": owner, "redaction_mode": mode}))
+	if int64(len(body)) > ingestLimit {
+		return nil, nil
+	}
+	return body, nil
+}
+
+// post sends a built /api/ingest body and reads the reply. See send for the return values.
+func post(server, sid, owner string, body io.Reader, size int64) (ok, down, tooLarge bool) {
+	req, err := http.NewRequest("POST", server+"/api/ingest", body)
 	if err != nil {
 		log.Printf("send %s FAILED: %v", sid, err)
 		return false, false, false
 	}
+	req.ContentLength = size
 	req.Header.Set("Content-Type", "application/json")
 	addAuthHeaders(req)
 	resp, err := httpc.Do(req)
@@ -710,11 +789,12 @@ func send(server, sid, path string) (ok, down, tooLarge bool) {
 		// `send` runs detached (shipDetach) — this log line reaches ~/.csa/ship.log, not the user.
 		// Mark it so the ambient hook (synchronous, on the very next prompt) can actually tell them.
 		markAuthBroken()
+		authFailed = true
 		return false, true, false
 	}
 	if resp.StatusCode == http.StatusRequestEntityTooLarge {
 		log.Printf("send %s REJECTED: HTTP 413, %.1f MB request is over the server body limit (not retrying while the transcript is this large)",
-			sid, float64(len(body))/(1<<20))
+			sid, float64(size)/(1<<20))
 		return false, false, true
 	}
 	// Spec (etl.py/urlopen): any other non-2xx is a transport failure — retry. A proxy 502 or a
@@ -732,7 +812,7 @@ func send(server, sid, path string) (ok, down, tooLarge bool) {
 		Entities      int    `json:"entities"`
 		Error         string `json:"error"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&r); err != nil {
 		log.Printf("send %s: unreadable reply: %v (will retry)", sid, err)
 		return false, true, false
 	}
@@ -871,6 +951,8 @@ func main() {
 			runCowork(os.Args[2:])
 		case "ship":
 			if len(os.Args) > 2 && os.Args[2] == "--cowork" { // launchd's job, not a hook: nothing waits on it
+				debug.SetMemoryLimit(shipMemoryLimit)
+				hardExitAfter(sweepHardLimit)
 				runCoworkShip()
 				if tlsFailed {
 					os.Exit(exitTLS)
@@ -889,6 +971,10 @@ func main() {
 				}
 				return
 			}
+			// A ship child holds at most one redacted body; keep the heap near that, and give a sweep a
+			// hard end so no hook process can outlive its work (ship.go, sweepHardLimit).
+			debug.SetMemoryLimit(shipMemoryLimit)
+			hardExitAfter(sweepHardLimit)
 			if len(os.Args) > 2 && os.Args[2] == "--sweep" {
 				runSweep(ev)
 			} else {
@@ -910,6 +996,17 @@ func main() {
 		return
 	}
 	runWatcher()
+}
+
+// hardExitAfter ends a ship process at `d` whatever it is doing, freeing its lock first.
+func hardExitAfter(d time.Duration) {
+	time.AfterFunc(d, func() {
+		log.Printf("ship: hit its %s limit; exiting. The rest waits for the next session start.", d)
+		if f := releaseOnExit.Load(); f != nil {
+			(*f)()
+		}
+		os.Exit(0)
+	})
 }
 
 // forgetOK decides whether a `forget` reply is a success. The server's forget() returns HTTP
@@ -1202,6 +1299,7 @@ func runRedactCheck(args []string) {
 // a crash. CSA_SERVER still overrides the configured server for dev use, but there is no
 // consent-free path and no silent default server.
 func runWatcher() {
+	debug.SetMemoryLimit(shipMemoryLimit) // long-lived: keep it near one transcript's worth
 	cfg, err := loadConfig(configPath())
 	if err != nil {
 		gateExit(fmt.Sprintf("Not set up yet. Run %s first.", cyan(selfInvocation()+" setup --server <url>")),
