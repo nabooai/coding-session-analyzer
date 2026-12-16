@@ -392,7 +392,7 @@ func bigTranscript(t *testing.T, path string, mb int) {
 	ts := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	base := func(i int, uuid string) map[string]any {
 		return map[string]any{"uuid": uuid, "timestamp": ts.Add(time.Duration(i) * time.Second).Format(time.RFC3339),
-			"cwd": "/Users/dror/Git/naboo", "gitBranch": "main", "sessionId": "big", "version": "2.1.0"}
+			"cwd": "/Users/dev/Git/example", "gitBranch": "main", "sessionId": "big", "version": "2.1.0"}
 	}
 	for i := 0; ; i++ {
 		if fi, _ := f.Stat(); fi.Size() > int64(mb)<<20 {
@@ -447,7 +447,7 @@ func TestBigTranscriptShipsCompacted(t *testing.T) {
 	}
 	stub := newIngestStub(t, http.StatusOK)
 	home := sweepHome(t, stub.srv.URL)
-	proj := filepath.Join(home, ".claude", "projects", "-Users-dror-Git-naboo")
+	proj := filepath.Join(home, ".claude", "projects", "-Users-dev-Git-example")
 	if err := os.MkdirAll(proj, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -498,7 +498,7 @@ func TestBigTranscriptShipsCompacted(t *testing.T) {
 		`gh pr create --title fix --head fix-40`, `"name":"Bash"`,
 		`https://github.com/nabooai/csa/pull/1040`, // past the result cap: pinned
 		`"type":"image"`, `see the screenshot`,
-		`"cwd":"/Users/dror/Git/naboo"`, `"gitBranch":"main"`, `"output_tokens":20`,
+		`"cwd":"/Users/dev/Git/example"`, `"gitBranch":"main"`, `"output_tokens":20`,
 		`"timestamp":"2026-12-01T09:00:40Z"`,
 	} {
 		if !strings.Contains(content, want) {
