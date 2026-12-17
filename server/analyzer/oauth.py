@@ -124,7 +124,7 @@ def client(client_id):
 
 def who_asks(redirect_uri):
     """The app the code goes to, from where it goes rather than the name it gave itself."""
-    return "Claude" if redirect_uri in CLAUDE_CALLBACKS else "An app on this computer"
+    return "Claude" if redirect_uri in CLAUDE_CALLBACKS else "this app"
 
 
 def _with_query(uri, params):
@@ -392,5 +392,5 @@ async function answer(allow) {
 }
 document.getElementById('allow').onclick = () => answer(true);
 document.getElementById('deny').onclick = () => answer(false);
-</script>""" % (html.escape(" · ".join(x for x in ("CSA", workspace) if x)), html.escape(app), html.escape(app),
+</script>""" % (html.escape(" · ".join(x for x in ("CSA", workspace) if x)), html.escape(app), html.escape(app[:1].upper() + app[1:]),
                 html.escape(email), html.escape(name), html.escape(host), cliauth._js_string(req)))
