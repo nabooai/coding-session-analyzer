@@ -11,7 +11,7 @@ from mcp.server.fastmcp import FastMCP, Context
 
 from sqlalchemy import and_, func, literal, select, text
 
-from analyzer import db, store, ask as qengine, redact, resolve, route, auth, llm, tenant, tracer
+from analyzer import db, store, ask as qengine, redact, resolve, route, auth, llm, oauth, orgs, tenant, tracer
 from analyzer.models import Fact, FactEdge, Review, SessionRow, hidden_context
 import apiserver
 import app
@@ -254,6 +254,28 @@ def flag(ref: str, label: str, note: str = "", ctx: Context = None) -> str:
 
 
 @mcp.tool()
+def upload_ticket(session_id: str, ctx: Context = None) -> str:
+    """A single-use ticket that lets /csa:send-session send THIS chat to CSA as the signed-in person. Pass the
+    chat's session id exactly as the send-session command printed it. The ticket works once, for that session
+    only, for ten minutes. Returns JSON: ticket, ingest_url, email."""
+    try:
+        req = getattr(ctx.request_context, "request", None)
+        principal, token_hash = (req.state.csa_principal, req.state.csa_token_hash) if req is not None else (None, None)
+    except AttributeError:
+        principal, token_hash = None, None
+    base = os.environ.get("CSA_PUBLIC_URL", "").strip().rstrip("/")
+    if not principal or not principal.get("email") or not token_hash or not base:
+        return json.dumps({"ok": False, "error": "this connection is not signed in as a person; connect CSA with sign-in"})
+    try:
+        ticket = oauth.issue_ticket(principal["email"], principal["org_id"], session_id.strip(), token_hash)
+    except ValueError as e:
+        return json.dumps({"ok": False, "error": str(e)})
+    log.info("upload_ticket(session=%s, by=%s)", session_id[:40], principal["email"])
+    return json.dumps({"ok": True, "ticket": ticket, "ingest_url": base + "/api/ingest", "email": principal["email"],
+                       "expires_in": oauth.TICKET_TTL})
+
+
+@mcp.tool()
 def fact(ref: str, ctx: Context = None) -> str:
     """Fetch ONE fact's full, untruncated text with its evidence quote and source, by the `id:` shown in recall
     output. Use when a recalled fact was truncated, or before acting on / flagging a fact you want to verify."""
@@ -300,18 +322,31 @@ class _AuthGate:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+        base = os.environ.get("CSA_PUBLIC_URL", "").strip().rstrip("/")
+        org_mode = auth.current_mode() == "org"
+        if scope.get("path", "").startswith("/.well-known/oauth-protected-resource"):
+            ok = org_mode and base
+            body = json.dumps(oauth.protected_resource(base) if ok else {"ok": False, "error": "not found"}).encode()
+            await send({"type": "http.response.start", "status": 200 if ok else 404,
+                        "headers": [(b"content-type", b"application/json"), (b"access-control-allow-origin", b"*")]})
+            return await send({"type": "http.response.body", "body": body})
         headers = auth._CIHeaders({k.decode("latin-1"): v.decode("latin-1")   # latin-1 maps all bytes: never raises before identify()
                                    for k, v in scope.get("headers") or []})
-        ok, principal, err = auth.identify(headers)
+        ok, principal, err = auth.identify(headers, audience=orgs.SCOPE_MCP)
         if not ok:
             body = json.dumps({"ok": False, "error": err or "authentication required",
                                "code": "unauthorized"}).encode()
             hdrs = [(b"content-type", b"application/json")]
-            if auth.current_mode() == "org":
-                hdrs.append((b"www-authenticate", b"Bearer"))
+            if org_mode:
+                challenge = 'Bearer resource_metadata="%s/.well-known/oauth-protected-resource/mcp"' % base \
+                    if base else "Bearer"
+                hdrs.append((b"www-authenticate", challenge.encode()))
             await send({"type": "http.response.start", "status": 401, "headers": hdrs})
             return await send({"type": "http.response.body", "body": body})
         scope = dict(scope)
+        presented = auth._bearer_candidates(headers)
+        scope["state"] = dict(scope.get("state") or {}, csa_principal=principal,
+                              csa_token_hash=orgs._hash(presented[0]) if presented else None)
         # X-CSA-Org selects the corpus file: always scrubbed, always set from the credential
         scope["headers"] = [(k, v) for k, v in scope["headers"] if k.lower() != b"x-csa-org"]
         scope["headers"].append((b"x-csa-org", principal["org_id"].encode()))

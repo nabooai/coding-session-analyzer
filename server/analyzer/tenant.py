@@ -75,6 +75,7 @@ class UserToken(ControlBase):
     expires_at: Mapped[str | None] = mapped_column(Text)   # NULL == never expires
     role: Mapped[str | None] = mapped_column(Text)         # NULL == "member" (orgs.lookup)
     service: Mapped[int | None] = mapped_column(Integer)   # 1 == a Team > Service token: always a member
+    scope: Mapped[str | None] = mapped_column(Text)        # NULL == the whole API; 'mcp' == the MCP server only (OAuth)
 
 
 class WorkspaceRequest(ControlBase):
@@ -168,6 +169,42 @@ class CliPairing(ControlBase):
     verified: Mapped[int | None] = mapped_column(Integer)   # 1 when Google vouched for the email
     shipping: Mapped[str | None] = mapped_column(Text)      # which plugin mode asked; NULL for csa-client
     claimed_at: Mapped[str | None] = mapped_column(Text)    # set once, by the poll that took it
+
+
+class OAuthRequest(ControlBase):
+    """One OAuth sign-in in flight, from /oauth/authorize to the code's exchange at /oauth/token
+    (control.db `oauth_requests`; analyzer/oauth.py owns the statements). Holds no credential: the
+    request id and the code are stored as sha256, and the access token is minted by the exchange."""
+    __tablename__ = "oauth_requests"
+
+    req_hash: Mapped[str] = mapped_column(Text, primary_key=True, nullable=True)
+    client_id: Mapped[str | None] = mapped_column(Text)
+    redirect_uri: Mapped[str | None] = mapped_column(Text)
+    state: Mapped[str | None] = mapped_column(Text)
+    code_challenge: Mapped[str | None] = mapped_column(Text)
+    created: Mapped[str | None] = mapped_column(Text)
+    approved_at: Mapped[str | None] = mapped_column(Text)
+    email: Mapped[str | None] = mapped_column(Text)
+    org_id: Mapped[str | None] = mapped_column(Text)
+    code_hash: Mapped[str | None] = mapped_column(Text)
+    claimed_at: Mapped[str | None] = mapped_column(Text)
+    token_hash: Mapped[str | None] = mapped_column(Text)     # what the exchange minted, revoked if the code is replayed
+
+
+class UploadTicket(ControlBase):
+    """A single-use permission to send one session to /api/ingest as one person (control.db
+    `upload_tickets`). The MCP tool `upload_ticket` issues it to an OAuth-connected chat, whose hook
+    scripts never see the OAuth token."""
+    __tablename__ = "upload_tickets"
+
+    ticket_hash: Mapped[str] = mapped_column(Text, primary_key=True, nullable=True)
+    email: Mapped[str | None] = mapped_column(Text)
+    org_id: Mapped[str | None] = mapped_column(Text)
+    session_id: Mapped[str | None] = mapped_column(Text)
+    token_hash: Mapped[str | None] = mapped_column(Text)     # the connection that asked: revoking it voids the ticket
+    created: Mapped[str | None] = mapped_column(Text)
+    used_at: Mapped[str | None] = mapped_column(Text)
+
 
 class Invite(ControlBase):
     """One invite LINK, for one named person (control.db `invites`; analyzer/orgs.py owns the
