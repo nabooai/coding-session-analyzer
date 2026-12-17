@@ -1,64 +1,47 @@
-"""The personal CSA plugin for Claude Chat: the repo's csa-plugin plus a login.json for one person.
+"""The CSA plugin for Claude Chat: the repo's csa-plugin plus this server's address. The same zip for
+everyone, with no secret in it.
 
-A Chat runs in a cloud box that starts empty every time, so the plugin cannot sign in once and remember it.
-It carries the login instead, and lays it down at the start of each chat (csa-plugin/scripts/chat.py).
-Downloading it is the consent: the person signed in here and asked for it, so the login records that, in
-manual mode, where nothing leaves a chat until they run /csa:send-session."""
+Claude signs the person in through the CSA connector the zip declares (OAuth, analyzer/oauth.py). A chat's
+hooks never see that sign-in, so /csa:send-session asks the connector for a single-use upload ticket and
+sends with it (csa-plugin/scripts/csa_commands.py). server.json pins where it sends, so a ticket relayed by
+the model cannot carry a transcript anywhere else."""
 import io
 import json
-import time
 import zipfile
 from pathlib import Path
 
-from analyzer import cliauth, orgs
-
 PLUGIN_DIR = Path(__file__).resolve().parents[2] / "csa-plugin"
-MANUAL = "plugin-manual"
 
 
-def _login(base_url, email, token, pol):
-    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    days = pol.get("archive_days") if isinstance(pol.get("archive_days"), int) else 0
-    return {"server": base_url, "identity": email, "auth_token": token, "shipping": MANUAL,
-            "redaction": {"mode": pol.get("redaction_min") or "secrets"}, "sweep_from": now,
-            "server_archive_days": days, "backfill": False,
-            "consent": {"policy_version": cliauth.CONSENT_POLICY, "accepted_at": now, "method": "chat-plugin-download",
-                        "identity_at_consent": email, "archive_days_at_consent": days}}
-
-
-def _manifest(raw, base_url, email):
+def _manifest(raw, base_url):
     manifest = json.loads(raw)
     manifest["defaultEnabled"] = True
-    manifest["description"] = ("Your personal CSA plugin for %s, signed in as %s. Nothing leaves a chat until you "
-                               "run /csa:send-session; secrets are stripped first. Do not share this plugin: it "
-                               "carries your login." % (base_url, email))
+    manifest["description"] = ("CSA for %s. Connect the CSA connector and sign in, then /csa:send-session sends a "
+                               "chat to your team's memory. Nothing leaves a chat until you run it; secrets are "
+                               "stripped first." % base_url)
     return json.dumps(manifest, indent=2) + "\n"
 
 
-def _mcp(mcp_url, token):
-    """CSA's ask, fact and flag tools in the chat, through Claude's own connector, with the same token."""
-    return {"mcpServers": {"csa": {"type": "http", "url": mcp_url,
-                                   "headers": {"Authorization": "Bearer " + token}}}}
+def _entry(name):
+    """Fixed time and mode, so every download of one server's plugin is the same bytes."""
+    info = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
+    info.external_attr, info.compress_type = 0o644 << 16, zipfile.ZIP_DEFLATED
+    return info
 
 
-def build(base_url, mcp_url, email, org_id):
-    """-> (filename, zip bytes). One live Chat token per person: a new download revokes the last, so a
-    lost zip stops working the moment its owner fetches another."""
-    pol = cliauth.policy(org_id)
-    for t in orgs.list_tokens(org_id):
-        if t["active"] and t["hostname"] == orgs.CHAT_HOSTNAME and (t["email"] or "").lower() == email.lower():
-            orgs.revoke(t["token_hash"], org_id=org_id)
-    token = orgs.mint_token(email, org_id, orgs.CHAT_HOSTNAME, role="member")
+def build(base_url, mcp_url):
+    """-> zip bytes."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for path in sorted(PLUGIN_DIR.rglob("*")):
             arc = path.relative_to(PLUGIN_DIR).as_posix()
-            if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc" or arc == "login.json":
+            if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
                 continue
             data = path.read_bytes()
             if arc == ".claude-plugin/plugin.json":
-                data = _manifest(data, base_url, email).encode("utf-8")
-            z.writestr(arc, data)
-        z.writestr("login.json", json.dumps(_login(base_url, email, token, pol), indent=2) + "\n")
-        z.writestr(".mcp.json", json.dumps(_mcp(mcp_url, token), indent=2) + "\n")
-    return "csa-chat-%s.zip" % email.split("@")[0], buf.getvalue()
+                data = _manifest(data, base_url).encode("utf-8")
+            z.writestr(_entry(arc), data)
+        z.writestr(_entry("server.json"), json.dumps({"server": base_url}, indent=2) + "\n")
+        z.writestr(_entry(".mcp.json"), json.dumps({"mcpServers": {"csa": {"type": "http", "url": mcp_url}}},
+                                                   indent=2) + "\n")
+    return buf.getvalue()

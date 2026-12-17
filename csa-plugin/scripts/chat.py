@@ -1,42 +1,43 @@
-"""Claude Chat for the CSA plugin. A Chat runs in a cloud box that starts empty every time and writes no
-transcript, so a personal plugin (one a CSA server built for one person) carries its own login, and the
-hooks write the transcript turn by turn. Everything after that is csa.py's ordinary ship path."""
+"""Claude Chat for the CSA plugin. A chat runs in a cloud box that starts empty every time and writes no
+transcript, so the hooks write it turn by turn. The chat plugin carries server.json, this server's address,
+and no login: Claude signs the person in through the CSA connector, and /csa:send-session sends with a
+single-use ticket from it (csa_commands.py). A box that has a ~/.csa/config.json uses it as on a laptop."""
 import json
 import os
 import re
 import time
 
-from csa import (HERE, SID, claude_dir, conflict, consent_ok, csa_path, detach, load_config, make_csa_dir,
-                 read_event, ready_to_ship, save_config, server_of)
+from csa import HERE, SID, claude_dir, conflict, consent_ok, detach, load_config, read_event, ready_to_ship, server_of
 
-LOGIN = os.path.join(os.path.dirname(HERE), "login.json")
+SERVER_FILE = os.path.join(os.path.dirname(HERE), "server.json")
 CHAT_PROJECT = "-claude-chat"
 APP_NOTE = re.compile(r"<system-reminder>.*?</system-reminder>\s*", re.S)
 SEND_COMMAND = re.compile(r"\s*/(?:[\w-]+:)?send-session\b")
 
 
-def install_login():
-    """An existing ~/.csa/config.json always wins: it is a choice someone already made."""
-    if os.path.exists(csa_path("config.json")) or not os.path.isfile(LOGIN):
-        return
-    with open(LOGIN, encoding="utf-8") as f:
-        login = json.load(f)
-    if isinstance(login, dict) and server_of(login):
-        make_csa_dir()
-        save_config(login)
+def chat_server():
+    """The address server.json names, exactly https://host[:port] or loopback http, else ""."""
+    try:
+        with open(SERVER_FILE, encoding="utf-8") as f:
+            server = server_of(json.load(f))
+    except (OSError, ValueError, AttributeError):
+        return ""
+    ok = re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d{1,5})?|http://(127\.0\.0\.1|localhost)(:\d{1,5})?", server, re.A)
+    return server if ok else ""
 
 
 def hook_turn(role):
     """The person's prompt or Claude's reply, in Claude Code's transcript shape, where send-session and the
     sweep look. Only in Anthropic's cloud box, and only where no real transcript exists: a local
     `claude -p --no-session-persistence` run has none either, and is not a chat."""
-    cfg = load_config()
-    if not cfg or not consent_ok(cfg) or not server_of(cfg) or conflict():
-        return
     event = read_event()
     sid = event.get("session_id")
     text = event.get("prompt" if role == "user" else "last_assistant_message")
-    if event.get("transcript_path") or not os.environ.get("CLAUDE_CODE_REMOTE") or not isinstance(sid, str) or not SID.match(sid) or not isinstance(text, str):
+    if event.get("transcript_path") or not os.environ.get("CLAUDE_CODE_REMOTE") or not isinstance(sid, str) \
+            or not SID.match(sid) or not isinstance(text, str):
+        return
+    cfg = load_config()
+    if (cfg and (not consent_ok(cfg) or not server_of(cfg) or conflict())) or (not cfg and not chat_server()):
         return
     text = APP_NOTE.sub("", text).strip()
     if not text or (role == "user" and SEND_COMMAND.match(text)):
@@ -49,13 +50,10 @@ def hook_turn(role):
             "message": {"role": role, "content": [{"type": "text", "text": text}]}}
     with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(line, ensure_ascii=False) + "\n")
-    if role == "assistant" and ready_to_ship(cfg):
+    if cfg and role == "assistant" and ready_to_ship(cfg):
         detach("_ship", sid, path)
 
 
 def main(argv):
-    if argv[0] == "login":
-        install_login()
-    elif len(argv) == 2 and argv[1] in ("user", "assistant"):
-        install_login()                 # Chat may run the first prompt's hooks before SessionStart's are done
+    if len(argv) == 2 and argv[1] in ("user", "assistant"):
         hook_turn(argv[1])

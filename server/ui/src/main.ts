@@ -51,7 +51,6 @@ import {
   type RecallFilter,
   type NewInvite,
   getChecksums,
-  getChatPlugin,
   getMachines,
   type Machine,
   setMemberRole,
@@ -1716,34 +1715,17 @@ function connectInstall(base: string): HTMLElement {
   return sec;
 }
 
-// Claude chat has no machine to install on: the server builds a plugin that carries this person's login.
+// Claude chat has no machine to install on: one plugin for everyone, signed in through its CSA connector.
 function connectChat(base: string): HTMLElement {
   const sec = el("section", { class: "admin-section" }, el("h3", {}, CONNECT.chatHead));
   if (!base) {
     sec.append(el("p", { class: "hint" }, CONNECT.noBase));
     return sec;
   }
-  const status = el("p", { class: "hint" });
-  const go = el("button", { class: "btn-primary", type: "button" }, CONNECT.chatButton) as HTMLButtonElement;
-  go.addEventListener("click", async () => {
-    go.disabled = true;
-    status.textContent = CONNECT.chatBusy;
-    try {
-      const { name, zip } = await getChatPlugin();
-      const a = el("a", { href: URL.createObjectURL(zip), download: name }) as HTMLAnchorElement;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
-      status.textContent = "";
-    } catch (err) {
-      if (err instanceof AuthError) return renderLogin(err.message);
-      status.textContent = CONNECT.chatFailed;
-    } finally {
-      go.disabled = false;
-    }
-  });
+  const go = el("a", { class: "btn-primary", href: "/install/chat-plugin.zip", download: "csa-chat.zip" }, CONNECT.chatButton);
   const steps = el("ol", {});
   for (const line of chatSteps(base)) steps.append(el("li", {}, line));
-  sec.append(el("p", { class: "hint" }, CONNECT.chatNote), go, status, steps, el("p", { class: "hint" }, CONNECT.chatWarn));
+  sec.append(el("p", { class: "hint" }, CONNECT.chatNote), go, steps, el("p", { class: "hint" }, CONNECT.chatWarn));
   return sec;
 }
 

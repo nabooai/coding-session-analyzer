@@ -1265,36 +1265,94 @@ def test_nothing_is_recorded_before_the_person_connected(home):
     assert not (home / ".claude" / "projects" / "-claude-chat").exists()
 
 
-def test_a_personal_plugin_lays_down_its_login_once(home, tmp_path):
+def chat_plugin(tmp_path, server):
     plugin = tmp_path / "plugin"
     shutil.copytree(REPO / "csa-plugin", plugin)
-    login = {"server": "https://csa.acme.test", "identity": "sam@acme.test", "auth_token": "csa_tok",
-             "shipping": "plugin-manual", "consent": {"policy_version": 2}}
-    (plugin / "login.json").write_text(json.dumps(login))
-    script = plugin / "scripts" / "csa.py"
-    run = lambda: subprocess.run([sys.executable, "-I", "-S", "-B", str(script), "login"], capture_output=True,
-                                 env=dict(os.environ, HOME=str(home)), timeout=30, check=True)
-    run()
-    cfg = home / ".csa" / "config.json"
-    assert json.loads(cfg.read_text()) == login
-    assert stat.S_IMODE(cfg.stat().st_mode) == 0o600
-    cfg.write_text(json.dumps(dict(login, identity="chosen@acme.test")))
-    run()
-    assert json.loads(cfg.read_text())["identity"] == "chosen@acme.test", "an existing login always wins"
+    (plugin / "server.json").write_text(json.dumps({"server": server}))
+    return plugin
 
 
-def test_the_first_prompt_is_recorded_even_before_the_start_hook_finished(home, stub, tmp_path):
-    plugin = tmp_path / "plugin"
-    shutil.copytree(REPO / "csa-plugin", plugin)
-    login = connect_config(home, stub.url, shipping="plugin-manual")
-    (home / ".csa" / "config.json").unlink()
-    (plugin / "login.json").write_text(json.dumps(login))
+def hook_turn_in(plugin, home, role, text):
     hooks = json.loads((plugin / "hooks" / "hooks.json").read_text())["hooks"]
-    cmd = [h["command"] for e in hooks["UserPromptSubmit"] for h in e["hooks"] if " turn user" in h["command"]][0]
-    event = json.dumps({"session_id": CHAT_SID, "transcript_path": "", "prompt": "the very first question"})
+    event_name, key = ("UserPromptSubmit", "prompt") if role == "user" else ("Stop", "last_assistant_message")
+    cmd = [h["command"] for e in hooks[event_name] for h in e["hooks"] if " turn " + role in h["command"]][0]
+    event = json.dumps({"session_id": CHAT_SID, "transcript_path": "", key: text})
     env = dict(os.environ, HOME=str(home), CLAUDE_PLUGIN_ROOT=str(plugin), CLAUDE_CODE_REMOTE="true")
     subprocess.run(["sh", "-c", cmd], input=event.encode(), env=env, check=True, timeout=30)
-    assert [x["message"]["content"][0]["text"] for x in chat_lines(home)] == ["the very first question"]
+
+
+def test_a_chat_plugin_records_from_the_first_prompt_with_no_login(home, tmp_path):
+    plugin = chat_plugin(tmp_path, "https://csa.acme.test")
+    hook_turn_in(plugin, home, "user", "the very first question")
+    hook_turn_in(plugin, home, "assistant", "an answer")
+    assert [x["message"]["content"][0]["text"] for x in chat_lines(home)] == ["the very first question", "an answer"]
+    assert not (home / ".csa" / "config.json").exists(), "the chat plugin holds no login and writes none"
+
+
+def test_a_chat_plugin_naming_a_plain_http_server_records_nothing(home, tmp_path):
+    plugin = chat_plugin(tmp_path, "http://csa.acme.test")
+    hook_turn_in(plugin, home, "user", "hi")
+    assert chat_lines(home) == []
+
+
+@pytest.mark.parametrize("server", ["https://good.test@evil.test", "https://user:pw@evil.test", "https://a b",
+                                    "https://evil.test\n", "https://x.test/\nfoo", "http://csa.acme.test",
+                                    "javascript:alert(1)", " https://csa.acme.test"])
+def test_a_chat_sends_only_to_a_plain_address(tmp_path, monkeypatch, server):
+    chat = importlib.import_module("chat")
+    (tmp_path / "server.json").write_text(json.dumps({"server": server}))
+    monkeypatch.setattr(chat, "SERVER_FILE", str(tmp_path / "server.json"))
+    assert chat.chat_server() == ""
+
+
+def chat_transcript(home):
+    folder = home / ".claude" / "projects" / "-claude-chat"
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = [{"type": r, "sessionId": CHAT_SID, "cwd": "/claude-chat", "entrypoint": "claude-chat",
+              "timestamp": "2026-12-17T10:00:00.000Z", "message": {"role": r, "content": [{"type": "text", "text": t}]}}
+             for r, t in (("user", "rotate the staging key " + FAKE_KEY), ("assistant", "Rotate it in the vault."))]
+    (folder / (CHAT_SID + ".jsonl")).write_text("".join(json.dumps(x) + "\n" for x in lines))
+
+
+@pytest.fixture()
+def chat_box(home, stub, tmp_path, monkeypatch):
+    server = tmp_path / "server.json"
+    server.write_text(json.dumps({"server": stub.url}))
+    monkeypatch.setattr(importlib.import_module("chat"), "SERVER_FILE", str(server))
+    chat_transcript(home)
+    return stub
+
+
+def test_a_chat_asks_for_a_ticket_before_it_sends(chat_box, capsys):
+    assert csa_commands.cmd_send_session(["--session", CHAT_SID]) == 2
+    out = capsys.readouterr().out
+    assert out.startswith("NEEDS_TICKET " + CHAT_SID) and "upload_ticket" in out
+    assert "/api/ingest" not in chat_box.paths()
+
+
+def test_a_chat_sends_once_with_the_ticket_as_its_bearer(chat_box, home, capsys):
+    assert csa_commands.cmd_send_session(["--session", CHAT_SID, "--ticket", "tkt_abc", "--redaction", "privacy"]) == 0
+    req = [r for r in chat_box.requests if r["path"] == "/api/ingest"][0]
+    assert req["headers"]["Authorization"] == "Bearer tkt_abc"
+    sent = json.loads(req["raw"])
+    assert sent["session_id"] == CHAT_SID and sent["redaction_mode"] == "privacy"
+    assert FAKE_KEY not in sent["content"] and "Rotate it in the vault" in sent["content"]
+    assert capsys.readouterr().out.startswith("Sent %s to %s" % (CHAT_SID, chat_box.url))
+    assert json.loads((home / ".csa" / "sent.jsonl").read_text().splitlines()[-1])["server"] == chat_box.url
+    assert not (home / ".csa" / "config.json").exists()
+
+
+def test_a_refused_ticket_says_to_ask_for_a_new_one(chat_box, capsys):
+    chat_box.routes["/api/ingest"] = (401, {"ok": False, "error": "upload ticket refused"})
+    assert csa_commands.cmd_send_session(["--session", CHAT_SID, "--ticket", "tkt_old"]) == 1
+    assert "Run /csa:send-session again for a new one" in capsys.readouterr().out
+
+
+def test_a_laptop_login_wins_over_the_chat_path(chat_box, home):
+    connect_config(home, chat_box.url, shipping="plugin-manual")
+    assert csa_commands.cmd_send_session(["--session", CHAT_SID]) == 0
+    req = [r for r in chat_box.requests if r["path"] == "/api/ingest"][0]
+    assert req["headers"]["Authorization"] == "Bearer csa_tok"
 
 
 def test_the_stop_hook_records_chat_turns():
@@ -1302,4 +1360,4 @@ def test_the_stop_hook_records_chat_turns():
     commands = {event: " ".join(h["command"] for e in entries for h in e["hooks"]) for event, entries in hooks.items()}
     assert "csa.py\" turn assistant" in commands["Stop"]
     assert "csa.py\" turn user" in commands["UserPromptSubmit"]
-    assert commands["SessionStart"].index("login") < commands["SessionStart"].index("sweep")
+    assert " login" not in commands["SessionStart"], "no plugin carries a login any more"

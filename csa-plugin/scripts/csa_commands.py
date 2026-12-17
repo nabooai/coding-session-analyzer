@@ -7,6 +7,7 @@ import os
 import sys
 import time
 
+from chat import chat_server
 from csa import (AUTOMATIC, MANUAL, MODES, RELEASES, REQUIRED_POLICY, VERSION, _request, claude_dir, conflict, conflict_notice,
                  consent_ok, csa_path, days_agreed, detach, glob_regex, ledger_rows, load_config, load_list, make_csa_dir, note_auth,
                  now_rfc3339, parse_floor, read_text, redacted_transcript, redaction_of, remove_quietly,
@@ -295,10 +296,52 @@ def list_sessions():
     return 0
 
 
+def arg_value(args, flag):
+    return args[args.index(flag) + 1] if flag in args and args.index(flag) + 1 < len(args) else ""
+
+
+def send_with_ticket(args, server):
+    """A chat's send: no login here, so the CSA connector's upload_ticket tool vouches for this one session."""
+    sid = session_arg(args)
+    path = find_transcript(sid) if SID.match(sid) else None
+    if not path:
+        print("No transcript of session %r is recorded in this chat yet, so nothing was sent." % sid)
+        return 1
+    ticket = arg_value(args, "--ticket")
+    if not ticket.startswith("tkt_"):
+        print("NEEDS_TICKET %s\nCall the CSA connector's upload_ticket tool with session_id %s, then run this "
+              "again with --ticket <ticket> --redaction <redaction_min> from its reply. No CSA connector, or it is "
+              "not connected? Open Settings, Connectors, CSA, click Connect and sign in, then try again." % (sid, sid))
+        return 2
+    mode = arg_value(args, "--redaction")
+    make_csa_dir()
+    cfg = {"server": server, "auth_token": ticket, "redaction": {"mode": mode if mode in MODES else "secrets"}}
+    outcome = ship_one(cfg, sid, path, explicit=True)
+    host = server.split("//", 1)[1]
+    if outcome == "sent":
+        last = ledger_rows()[-1]
+        print("Sent %s to %s: %d bytes, redaction %s, labels %s, sha256 %s.\nLater turns stay here; run "
+              "/csa:send-session again to send them." % (sid, server, last["bytes"], last["mode"],
+                                                        ",".join(last["labels"]) or "none", last["sha256"]))
+        return 0
+    print({"skipped": "Nothing new since it was last sent.",
+           "claimed": "Another send of this chat is in flight.",
+           "too_large": "It is over the server's 32 MiB limit, so nothing was sent.",
+           "unauthorized": "The server refused the ticket: it was used, expired, or is for another session. "
+                           "Run /csa:send-session again for a new one.",
+           "rejected": "The server read it and refused it: see ~/.csa/sent.jsonl.",
+           "down": "Nothing was sent: %s did not take it. If Claude blocks that address, add %s in Settings, "
+                   "Capabilities and start a new chat. Otherwise run /csa:send-session again." % (host, host)}.get(outcome, "Nothing was sent (%s)." % outcome))
+    return 0 if outcome == "skipped" else 1
+
+
 def cmd_send_session(args):
     if "--list" in args:
         return list_sessions()
     cfg = load_config()
+    chat = chat_server()
+    if not cfg and chat:
+        return send_with_ticket(args, chat)
     where = conflict()
     if where:
         print(conflict_notice(where))

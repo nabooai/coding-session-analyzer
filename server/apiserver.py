@@ -38,7 +38,7 @@ _JOIN_RE = re.compile(r"^%s[A-Za-z0-9_-]{1,64}$" % orgs.JOIN_PREFIX)
 # The pre-auth routes: a closed allowlist, anything not matched here goes through the gate. They run
 # on a machine that has no credential yet. /api/policy is here so `csa-client setup` can show the
 # redaction floor before consent; the floor says how much the server strips, not any corpus data.
-_PUBLIC_EXACT = {"/install", "/cli-auth", "/api/cli-auth/new", "/api/cli-auth/approve", "/api/policy",
+_PUBLIC_EXACT = {"/install", "/install/chat-plugin.zip", "/cli-auth", "/api/cli-auth/new", "/api/cli-auth/approve", "/api/policy",
                  "/api/ui-login", "/api/ui-logout",
                  "/api/sso/start", "/api/sso/callback",  # GETs, so no _COOKIE_POST_OK entry
                  "/api/auth-config",                     # read by the logged-out SPA
@@ -96,7 +96,6 @@ _COOKIE_POST_OK = {"/api/flag", "/api/hctype",
                    "/api/org/member/role", "/api/org/member/revoke",
                    "/api/org/invite/new", "/api/org/invite/revoke",
                    "/api/org/service-token/new",   # a member token, listed under Team, idles out
-                   "/api/chat-plugin",             # the caller's own member token, returned once inside the zip
                    # Where session text is sent: audited, and refused on a multi-tenant server.
                    "/api/org/provider/save", "/api/org/provider/remove", "/api/org/models",
                    "/api/config"}                  # tenant.apply refuses the off-server fields to a cookie
@@ -1684,27 +1683,6 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _chat_plugin(self, principal):
-        """The caller's personal plugin for Claude Chat, with this server's public URL and a fresh member
-        token inside. Only to a person at the dashboard: a bearer or a service token could otherwise turn
-        itself into a second, lasting credential. Refused without CSA_PUBLIC_URL for the reason
-        _base_url gives."""
-        if not _browser_session(self.headers) or principal.get("service") or not principal.get("email"):
-            return self._send(403, {"ok": False, "error": "Download the Chat plugin from the dashboard, signed in as yourself."})
-        base = self._base_url()
-        if base is None:
-            return self._send(421, {"ok": False, "error": "server misconfigured: CSA_PUBLIC_URL is not set."})
-        name, data = chatplugin.build(base, os.environ.get("CSA_MCP_URL") or base + "/mcp", principal["email"],
-                                      principal["org_id"])
-        self.send_response(200)
-        self._header("Content-Type", "application/zip")
-        self._header("Content-Disposition", 'attachment; filename="%s"' % name)
-        self._header("Content-Length", str(len(data)))
-        self._header("X-Content-Type-Options", "nosniff")
-        self._header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(data)
-
     def _base_url(self):
         """The public base URL baked into the installer and the sign-in links: CSA_PUBLIC_URL, else a
         loopback Host, else None. A client-controlled Host would be remote code execution: the
@@ -1752,7 +1730,8 @@ class Handler(BaseHTTPRequestHandler):
         con = orgs.control_db()
         who = self._session_identity(con)
         self._send_file(200, oauth.consent_page(req, asked[0], asked[1], who and who[0],
-                                                who and _org_name(who[1]), auth.sso_config(con)),
+                                                who and _org_name(who[1]), auth.sso_config(con),
+                                                who and cliauth.policy(who[1])["archive_days"]),
                         "text/html; charset=utf-8")
 
     def _oauth_post(self, p):
@@ -1791,6 +1770,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def _onboarding_get(self, p, qs):
         """The pre-auth onboarding surface (see _public). Returns True if it handled the request."""
+        if p == "/install/chat-plugin.zip":                # no secret inside: the connector signs each person in
+            base = self._base_url()
+            if auth.current_mode() != "org":
+                self._send(404, {"ok": False, "error": "the Chat plugin signs in with OAuth, which needs CSA_AUTH=org"})
+                return True
+            if base is None:
+                self._send(421, {"ok": False, "error": "server misconfigured: CSA_PUBLIC_URL is not set."})
+                return True
+            self._send_file(200, chatplugin.build(base, oauth.mcp_url(base)), "application/zip")
+            return True
         if p.startswith(("/.well-known/", "/oauth/")):
             self._oauth_get(p, qs)
             return True
@@ -2202,8 +2191,9 @@ class Handler(BaseHTTPRequestHandler):
                 log.exception("onboarding POST %s failed", p)
                 return self._send(500, {"ok": False, "error": "internal error"})
             return self._send(404, {"ok": False, "error": "not found"})
-        if p == "/api/ingest" and self.headers.get("X-CSA-Ticket") and not auth._bearer_candidates(self.headers):
-            return self._ingest_with_ticket()
+        presented = auth._bearer_candidates(self.headers)
+        if p == "/api/ingest" and presented and presented[0].startswith(oauth.TICKET_PREFIX):
+            return self._ingest_with_ticket(presented[0])
         ok, principal, err = auth.identify(self.headers, allow_cookie=True)  # before the route check: no route oracle
         if not ok:
             return self._401(err)
@@ -2217,7 +2207,7 @@ class Handler(BaseHTTPRequestHandler):
                                                  "per-user token (csa-client)" % p})
         if p not in ("/api/flag", "/api/hctype", "/api/ingest", "/api/forget", "/api/ask",
                      "/api/entity-types", "/api/client-config/ack", "/api/graphql", "/api/track",
-                     "/api/config", "/api/token/revoke", "/api/chat-plugin") \
+                     "/api/config", "/api/token/revoke") \
                 and not p.startswith("/api/org/"):
             return self._send(404, {"error": "not found"})
         n = _content_length(self.headers)
@@ -2235,8 +2225,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._config(principal, body)
         if p == "/api/token/revoke":                      # a machine disconnecting itself, the presented token only
             return self._send(*_revoke_presented(self._machine()))
-        if p == "/api/chat-plugin":
-            return self._chat_plugin(principal)
         con = store.sqlite_db(store.org_db(org_id))       # <- the isolation boundary: one corpus file per org
         # `ident` (the verified email) overrides any self-asserted owner/asked_by; org_id is never read
         # from a body.
@@ -2306,7 +2294,7 @@ class Handler(BaseHTTPRequestHandler):
                                            redaction_mode=body.get("redaction_mode"), org_id=org_id,
                                            on_behalf_of=on_behalf))
 
-    def _ingest_with_ticket(self):
+    def _ingest_with_ticket(self, ticket):
         """/api/ingest from a chat connected with OAuth: the upload ticket names the person and the one
         session it may send, and is spent by this request whatever happens next."""
         n = _content_length(self.headers)
@@ -2319,7 +2307,7 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeDecodeError):
             return self._send(400, {"ok": False, "error": "invalid JSON body", "code": "bad_request"})
         sid = str(body.get("session_id") or "")
-        who = oauth.use_ticket(self.headers.get("X-CSA-Ticket", ""), sid)
+        who = oauth.use_ticket(ticket, sid)
         if who is None:
             return self._401("upload ticket refused: it was used, expired, or is for another session. Ask for a new one.")
         self._send(200, ingest_session(sid, body.get("content"), who[0],

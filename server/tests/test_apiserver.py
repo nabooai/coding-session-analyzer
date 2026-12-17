@@ -136,7 +136,7 @@ def test_gate_wiring_public_surface_and_per_user_tokens():
                                                  "/api/graphql", "/api/track",
                                                  "/api/org/member/role", "/api/org/member/revoke",
                                                  "/api/org/invite/new", "/api/org/invite/revoke",
-                                                 "/api/org/service-token/new", "/api/chat-plugin",
+                                                 "/api/org/service-token/new",
                                                  "/api/org/provider/save", "/api/org/provider/remove",
                                                  "/api/org/models",
                                                  "/api/config"}, \

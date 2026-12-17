@@ -11,7 +11,7 @@ from mcp.server.fastmcp import FastMCP, Context
 
 from sqlalchemy import and_, func, literal, select, text
 
-from analyzer import db, store, ask as qengine, redact, resolve, route, auth, llm, oauth, orgs, tenant, tracer
+from analyzer import db, store, ask as qengine, redact, resolve, route, auth, cliauth, llm, oauth, orgs, tenant, tracer
 from analyzer.models import Fact, FactEdge, Review, SessionRow, hidden_context
 import apiserver
 import app
@@ -257,22 +257,22 @@ def flag(ref: str, label: str, note: str = "", ctx: Context = None) -> str:
 def upload_ticket(session_id: str, ctx: Context = None) -> str:
     """A single-use ticket that lets /csa:send-session send THIS chat to CSA as the signed-in person. Pass the
     chat's session id exactly as the send-session command printed it. The ticket works once, for that session
-    only, for ten minutes. Returns JSON: ticket, ingest_url, email."""
+    only, for ten minutes. Returns JSON: ticket, email, and the workspace's redaction floor and retention."""
     try:
         req = getattr(ctx.request_context, "request", None)
         principal, token_hash = (req.state.csa_principal, req.state.csa_token_hash) if req is not None else (None, None)
     except AttributeError:
         principal, token_hash = None, None
-    base = os.environ.get("CSA_PUBLIC_URL", "").strip().rstrip("/")
-    if not principal or not principal.get("email") or not token_hash or not base:
+    if not principal or not principal.get("email") or not token_hash:
         return json.dumps({"ok": False, "error": "this connection is not signed in as a person; connect CSA with sign-in"})
     try:
         ticket = oauth.issue_ticket(principal["email"], principal["org_id"], session_id.strip(), token_hash)
     except ValueError as e:
         return json.dumps({"ok": False, "error": str(e)})
     log.info("upload_ticket(session=%s, by=%s)", session_id[:40], principal["email"])
-    return json.dumps({"ok": True, "ticket": ticket, "ingest_url": base + "/api/ingest", "email": principal["email"],
-                       "expires_in": oauth.TICKET_TTL})
+    pol = cliauth.policy(principal["org_id"])
+    return json.dumps({"ok": True, "ticket": ticket, "email": principal["email"], "expires_in": oauth.TICKET_TTL,
+                       "redaction_min": pol.get("redaction_min") or "secrets", "archive_days": pol.get("archive_days")})
 
 
 @mcp.tool()
