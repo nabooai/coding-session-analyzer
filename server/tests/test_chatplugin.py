@@ -59,6 +59,9 @@ def test_the_download_carries_this_servers_url_and_a_member_login(server):
     assert principal["role"] == "member", "a token that lives in a chat box never carries admin"
     minted = [t for t in orgs.list_tokens(store.DEFAULT_ORG) if t["hostname"] == orgs.CHAT_HOSTNAME]
     assert len(minted) == 1 and minted[0]["email"] == "boss@acme.test"
+    mcp = json.loads(z.read(".mcp.json"))["mcpServers"]["csa"]
+    assert mcp == {"type": "http", "url": "https://csa.acme.test/mcp",
+                   "headers": {"Authorization": "Bearer " + login["auth_token"]}}
     manifest = json.loads(z.read(".claude-plugin/plugin.json"))
     assert manifest["name"] == "csa" and manifest["defaultEnabled"] is True
     assert "boss@acme.test" in manifest["description"] and "https://csa.acme.test" in manifest["description"]
@@ -120,3 +123,10 @@ def test_signed_out_gets_nothing(server):
     status, _, _ = post(server, {})
     assert status == 401
     assert auth.current_mode() == "org"
+
+
+def test_the_mcp_address_follows_the_servers_own_setting(server, monkeypatch):
+    monkeypatch.setenv("CSA_MCP_URL", "https://mcp.acme.test/mcp")
+    member = orgs.mint_token("sam@acme.test", store.DEFAULT_ORG, "web-sso")
+    z = zipfile.ZipFile(io.BytesIO(post(server, browser(member))[2]))
+    assert json.loads(z.read(".mcp.json"))["mcpServers"]["csa"]["url"] == "https://mcp.acme.test/mcp"

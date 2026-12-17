@@ -35,7 +35,13 @@ def _manifest(raw, base_url, email):
     return json.dumps(manifest, indent=2) + "\n"
 
 
-def build(base_url, email, org_id):
+def _mcp(mcp_url, token):
+    """CSA's ask, fact and flag tools in the chat, through Claude's own connector, with the same token."""
+    return {"mcpServers": {"csa": {"type": "http", "url": mcp_url,
+                                   "headers": {"Authorization": "Bearer " + token}}}}
+
+
+def build(base_url, mcp_url, email, org_id):
     """-> (filename, zip bytes). One live Chat token per person: a new download revokes the last, so a
     lost zip stops working the moment its owner fetches another."""
     pol = cliauth.policy(org_id)
@@ -54,4 +60,5 @@ def build(base_url, email, org_id):
                 data = _manifest(data, base_url, email).encode("utf-8")
             z.writestr(arc, data)
         z.writestr("login.json", json.dumps(_login(base_url, email, token, pol), indent=2) + "\n")
+        z.writestr(".mcp.json", json.dumps(_mcp(mcp_url, token), indent=2) + "\n")
     return "csa-chat-%s.zip" % email.split("@")[0], buf.getvalue()

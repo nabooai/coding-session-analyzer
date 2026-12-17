@@ -57,4 +57,5 @@ def main(argv):
     if argv[0] == "login":
         install_login()
     elif len(argv) == 2 and argv[1] in ("user", "assistant"):
+        install_login()                 # Chat may run the first prompt's hooks before SessionStart's are done
         hook_turn(argv[1])

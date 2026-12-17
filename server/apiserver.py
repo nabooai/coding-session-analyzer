@@ -1690,7 +1690,8 @@ class Handler(BaseHTTPRequestHandler):
         base = self._base_url()
         if base is None:
             return self._send(421, {"ok": False, "error": "server misconfigured: CSA_PUBLIC_URL is not set."})
-        name, data = chatplugin.build(base, principal["email"], principal["org_id"])
+        name, data = chatplugin.build(base, os.environ.get("CSA_MCP_URL") or base + "/mcp", principal["email"],
+                                      principal["org_id"])
         self.send_response(200)
         self._header("Content-Type", "application/zip")
         self._header("Content-Disposition", 'attachment; filename="%s"' % name)
