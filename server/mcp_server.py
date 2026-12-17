@@ -260,14 +260,14 @@ def upload_ticket(session_id: str, ctx: Context = None) -> str:
     only, for ten minutes. Returns JSON: ticket, ingest_url, email."""
     try:
         req = getattr(ctx.request_context, "request", None)
-        principal = req.state.csa_principal if req is not None else None
+        principal, token_hash = (req.state.csa_principal, req.state.csa_token_hash) if req is not None else (None, None)
     except AttributeError:
-        principal = None
+        principal, token_hash = None, None
     base = os.environ.get("CSA_PUBLIC_URL", "").strip().rstrip("/")
-    if not principal or not principal.get("email") or not base:
+    if not principal or not principal.get("email") or not token_hash or not base:
         return json.dumps({"ok": False, "error": "this connection is not signed in as a person; connect CSA with sign-in"})
     try:
-        ticket = oauth.issue_ticket(principal["email"], principal["org_id"], session_id.strip())
+        ticket = oauth.issue_ticket(principal["email"], principal["org_id"], session_id.strip(), token_hash)
     except ValueError as e:
         return json.dumps({"ok": False, "error": str(e)})
     log.info("upload_ticket(session=%s, by=%s)", session_id[:40], principal["email"])
@@ -344,7 +344,9 @@ class _AuthGate:
             await send({"type": "http.response.start", "status": 401, "headers": hdrs})
             return await send({"type": "http.response.body", "body": body})
         scope = dict(scope)
-        scope["state"] = dict(scope.get("state") or {}, csa_principal=principal)
+        presented = auth._bearer_candidates(headers)
+        scope["state"] = dict(scope.get("state") or {}, csa_principal=principal,
+                              csa_token_hash=orgs._hash(presented[0]) if presented else None)
         # X-CSA-Org selects the corpus file: always scrubbed, always set from the credential
         scope["headers"] = [(k, v) for k, v in scope["headers"] if k.lower() != b"x-csa-org"]
         scope["headers"].append((b"x-csa-org", principal["org_id"].encode()))

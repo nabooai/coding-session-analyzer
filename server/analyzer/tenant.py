@@ -170,6 +170,7 @@ class CliPairing(ControlBase):
     shipping: Mapped[str | None] = mapped_column(Text)      # which plugin mode asked; NULL for csa-client
     claimed_at: Mapped[str | None] = mapped_column(Text)    # set once, by the poll that took it
 
+
 class OAuthRequest(ControlBase):
     """One OAuth sign-in in flight, from /oauth/authorize to the code's exchange at /oauth/token
     (control.db `oauth_requests`; analyzer/oauth.py owns the statements). Holds no credential: the
@@ -200,6 +201,7 @@ class UploadTicket(ControlBase):
     email: Mapped[str | None] = mapped_column(Text)
     org_id: Mapped[str | None] = mapped_column(Text)
     session_id: Mapped[str | None] = mapped_column(Text)
+    token_hash: Mapped[str | None] = mapped_column(Text)     # the connection that asked: revoking it voids the ticket
     created: Mapped[str | None] = mapped_column(Text)
     used_at: Mapped[str | None] = mapped_column(Text)
 

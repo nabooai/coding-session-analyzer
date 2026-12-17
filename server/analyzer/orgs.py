@@ -936,8 +936,8 @@ def has_invite(org_id, con=None):
 
 
 BROWSER_HOSTNAMES = ("web", "web-sso")                  # what cliauth.web_login records for a dashboard sign-in
-CHAT_HOSTNAME = "claude-chat"
-SCOPE_MCP = "mcp"                                       # an OAuth-minted token: the MCP server only, always a member                           # a personal Chat plugin's token: always a member
+CHAT_HOSTNAME = "claude-chat"                           # a personal Chat plugin's token: always a member
+SCOPE_MCP = "mcp"                                       # an OAuth-minted token: the MCP server only, always a member
 
 
 def is_mutating_admin(t):
@@ -1054,9 +1054,18 @@ def verify(token, con=None):
     return {"email": principal["email"], "org_id": principal["org_id"]}
 
 
+def lookup_hash(token_hash, con=None):
+    """'ok' | 'revoked' | 'expired' | None for the token stored under `token_hash`, without touching it."""
+    con = con or control_db()
+    row = db.run(con, select(_UT.c.revoked_at, _UT.c.expires_at).where(_UT.c.token_hash == (token_hash or ""))).fetchone()
+    if not row:
+        return None
+    return "revoked" if row[0] else "expired" if row[1] and _now() > row[1] else "ok"
+
+
 def machine(token, con=None):
-    """Which machine presented this token: {"token_hash", "email", "org_id", "hostname"}, or None for
-    anything lookup() denies."""
+    """Which machine presented this token: {"token_hash", "email", "org_id", "hostname", "scope"}, or None
+    for anything lookup() denies."""
     con = con or control_db()                            # one connection for both reads: a hot path
     status, principal = lookup(token, con=con)
     if status != "ok" or not principal:
@@ -1064,7 +1073,7 @@ def machine(token, con=None):
     th = _hash(token)
     row = db.run(con, select(_UT.c.hostname).where(_UT.c.token_hash == th)).fetchone()
     return {"token_hash": th, "email": principal["email"], "org_id": principal["org_id"],
-            "hostname": (row[0] if row else "") or ""}
+            "hostname": (row[0] if row else "") or "", "scope": principal["scope"]}
 
 
 def revoke(token_or_hash, con=None, org_id=None):

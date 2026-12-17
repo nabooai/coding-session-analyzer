@@ -2511,7 +2511,7 @@ class Handler(BaseHTTPRequestHandler):
             return None
         con = con or orgs.control_db()
         m = orgs.machine(tok, con=con)
-        if not m or (m["hostname"] == "web" and auth.sso_required(con)):
+        if not m or m["scope"] or (m["hostname"] == "web" and auth.sso_required(con)):
             return None
         return (m["email"], m["org_id"], m["hostname"] == "web-sso")
 

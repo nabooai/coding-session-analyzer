@@ -27,6 +27,7 @@ def upgrade():
         'upload_tickets',
         sa.Column('ticket_hash', sa.Text(), primary_key=True, nullable=True),
         sa.Column('email', sa.Text()), sa.Column('org_id', sa.Text()), sa.Column('session_id', sa.Text()),
+        sa.Column('token_hash', sa.Text()),
         sa.Column('created', sa.Text()), sa.Column('used_at', sa.Text()))
 
 

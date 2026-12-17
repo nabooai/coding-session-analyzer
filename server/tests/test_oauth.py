@@ -268,26 +268,69 @@ def test_revoke_ends_a_connector_token_and_nothing_else(server):
     assert orgs.lookup(token)[0] == "revoked" and orgs.lookup(laptop)[0] == "ok"
 
 
+def connection():
+    return orgs._hash(orgs.mint_token("dana@acme.test", store.DEFAULT_ORG, "oauth:Claude", scope="mcp"))
+
+
+def test_a_ticket_dies_with_the_connection_that_asked_for_it(server):
+    token = orgs.mint_token("dana@acme.test", store.DEFAULT_ORG, "oauth:Claude", scope="mcp")
+    ticket = oauth.issue_ticket("dana@acme.test", store.DEFAULT_ORG, "chat-1", orgs._hash(token))
+    orgs.revoke(token)
+    assert oauth.use_ticket(ticket, "chat-1") is None
+
+
+def test_a_connector_token_is_no_dashboard_session(server):
+    token = orgs.mint_token("dana@acme.test", store.DEFAULT_ORG, "oauth:Claude", scope="mcp")
+    _, client = register(server)
+    req = start(server, client["client_id"])
+    status, _ = approve(server, req, token)
+    assert status == 401, "an MCP token must not approve sign-ins, or anything a browser session may"
+    status, _, body = call(server, "POST", "/api/cli-auth/new", json.dumps({"hostname": "x"}),
+                           {"Content-Type": "application/json"})
+    pairing = json.loads(body)
+    status, _, body = call(server, "POST", "/api/cli-auth/approve",
+                           json.dumps({"nonce": pairing["nonce"], "code": pairing["code"]}), browser(token))
+    assert status != 200 or not json.loads(body).get("ok"), body
+
+
+def test_a_code_redeemed_twice_at_once_mints_one_token(server, monkeypatch):
+    client_id, q = signed_in_code(server)
+    real = oauth.orgs.mint_token
+    first = []
+
+    def racing_mint(*a, **kw):
+        token = real(*a, **kw)
+        if not first:
+            first.append(token)
+            first.append(oauth.exchange(urllib.parse.parse_qs(urllib.parse.urlencode(dict(
+                grant_type="authorization_code", code=q["code"][0], client_id=client_id,
+                redirect_uri=CALLBACK, code_verifier=VERIFIER))), "https://csa.acme.test"))
+        return token
+    monkeypatch.setattr(oauth.orgs, "mint_token", racing_mint)
+    assert exchange(server, q["code"][0], client_id)[0] == 200
+    assert first[1][0] == 400, "the second redemption, started while the first was minting, is refused"
+
+
 def test_a_ticket_sends_one_session_once_as_its_person(server, monkeypatch):
     sent = []
     monkeypatch.setattr(apiserver, "ingest_session",
                         lambda sid, content, owner, **kw: sent.append((sid, owner, kw["org_id"])) or {"ok": True})
-    ticket = oauth.issue_ticket("dana@acme.test", store.DEFAULT_ORG, "chat-1")
+    ticket = oauth.issue_ticket("dana@acme.test", store.DEFAULT_ORG, "chat-1", connection())
     body = json.dumps({"session_id": "chat-1", "content": "{}", "owner": "boss@acme.test"})
     hdrs = {"X-CSA-Ticket": ticket, "Content-Type": "application/json"}
     assert call(server, "POST", "/api/ingest", body, hdrs)[0] == 200
     assert sent == [("chat-1", "dana@acme.test", store.DEFAULT_ORG)], "the ticket's person, never the body's owner"
     status, _, out = call(server, "POST", "/api/ingest", body, hdrs)
     assert status == 401 and b"Ask for a new one" in out
-    other = oauth.issue_ticket("dana@acme.test", store.DEFAULT_ORG, "chat-1")
+    other = oauth.issue_ticket("dana@acme.test", store.DEFAULT_ORG, "chat-1", connection())
     assert call(server, "POST", "/api/ingest", json.dumps({"session_id": "chat-2"}),
                 dict(hdrs, **{"X-CSA-Ticket": other}))[0] == 401
     assert oauth.use_ticket(other, "chat-1") is None, "a refused attempt still spends the ticket"
     assert len(sent) == 1
 
 
-def test_an_expired_ticket_is_refused():
-    ticket = oauth.issue_ticket("dana@acme.test", store.DEFAULT_ORG, "chat-1")
+def test_an_expired_ticket_is_refused(server):
+    ticket = oauth.issue_ticket("dana@acme.test", store.DEFAULT_ORG, "chat-1", connection())
     con = orgs.control_db()
     db.run(con, update(tenant.UploadTicket.__table__).values(created=orgs._now(-oauth.TICKET_TTL - 5)))
     con.commit()
@@ -295,7 +338,7 @@ def test_an_expired_ticket_is_refused():
 
 
 def test_a_ticket_is_no_bearer(server):
-    ticket = oauth.issue_ticket("dana@acme.test", store.DEFAULT_ORG, "chat-1")
+    ticket = oauth.issue_ticket("dana@acme.test", store.DEFAULT_ORG, "chat-1", connection())
     assert call(server, "GET", "/api/facts", headers={"Authorization": "Bearer " + ticket})[0] == 401
     assert call(server, "GET", "/api/facts", headers={"X-CSA-Ticket": ticket})[0] == 401
 
@@ -340,29 +383,32 @@ def test_the_mcp_server_takes_a_connector_token_and_knows_its_person(mcp_srv):
     token = orgs.mint_token("dana@acme.test", store.DEFAULT_ORG, "oauth:Claude", scope="mcp")
     seen, _ = through_gate(mcp_srv, "/mcp", {"Authorization": "Bearer " + token})
     assert seen and seen[0]["state"]["csa_principal"]["email"] == "dana@acme.test"
+    assert seen[0]["state"]["csa_token_hash"] == orgs._hash(token)
 
 
 class _State:
-    def __init__(self, principal):
-        self.csa_principal = principal
+    def __init__(self, principal, token_hash):
+        self.csa_principal, self.csa_token_hash = principal, token_hash
 
 
 class _Req:
-    def __init__(self, principal):
+    def __init__(self, principal, token_hash):
         self.headers = {}
-        self.state = _State(principal)
+        self.state = _State(principal, token_hash)
 
 
 class _Ctx:
-    def __init__(self, principal):
-        self.request_context = type("RC", (), {"request": _Req(principal)})()
+    def __init__(self, principal, token_hash):
+        self.request_context = type("RC", (), {"request": _Req(principal, token_hash)})()
 
 
 def test_upload_ticket_is_for_a_signed_in_person_only(mcp_srv):
-    out = json.loads(mcp_srv.upload_ticket("chat-9", _Ctx({"email": "dana@acme.test", "org_id": "default"})))
+    out = json.loads(mcp_srv.upload_ticket("chat-9", _Ctx({"email": "dana@acme.test", "org_id": "default"},
+                                                          connection())))
     assert out["ok"] and out["ingest_url"] == "https://csa.acme.test/api/ingest"
     assert oauth.use_ticket(out["ticket"], "chat-9") == ("dana@acme.test", "default")
-    out = json.loads(mcp_srv.upload_ticket("chat-9", _Ctx({"email": None, "org_id": "default"})))
+    out = json.loads(mcp_srv.upload_ticket("chat-9", _Ctx({"email": None, "org_id": "default"}, connection())))
     assert not out["ok"]
-    out = json.loads(mcp_srv.upload_ticket("../etc", _Ctx({"email": "dana@acme.test", "org_id": "default"})))
+    out = json.loads(mcp_srv.upload_ticket("../etc", _Ctx({"email": "dana@acme.test", "org_id": "default"},
+                                                          connection())))
     assert not out["ok"]

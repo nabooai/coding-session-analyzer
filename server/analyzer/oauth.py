@@ -236,9 +236,11 @@ def exchange(form, base):
             con.commit()
             log.warning("oauth: a code was replayed; revoked the token it issued to %s", email)
         return _token_error("invalid_grant", "this code was already used")
-    db.run(con, update(_RQ).values(claimed_at=orgs._now())
-           .where(_RQ.c.code_hash == ch, _RQ.c.claimed_at.is_(None)))
+    won = db.run(con, update(_RQ).values(claimed_at=orgs._now())
+                 .where(_RQ.c.code_hash == ch, _RQ.c.claimed_at.is_(None))).rowcount == 1
     con.commit()
+    if not won:
+        return _token_error("invalid_grant", "this code was already used")
     verifier = get("code_verifier")
     if approved_at < orgs._now(-CODE_TTL):
         return _token_error("invalid_grant", "the code expired")
@@ -270,8 +272,9 @@ def revoke(form):
     return 200, {}
 
 
-def issue_ticket(email, org_id, session_id):
-    """A ticket that sends `session_id` to /api/ingest once, as `email`, within TICKET_TTL."""
+def issue_ticket(email, org_id, session_id, token_hash):
+    """A ticket that sends `session_id` to /api/ingest once, as `email`, within TICKET_TTL, while the
+    connection `token_hash` that asked for it is still live."""
     if not _SESSION_ID.match(session_id or ""):
         raise ValueError("session_id must be the chat's session id")
     if not email:
@@ -280,7 +283,8 @@ def issue_ticket(email, org_id, session_id):
     _prune(con)
     ticket = TICKET_PREFIX + secrets.token_urlsafe(32)
     db.run(con, insert(_TK).values(ticket_hash=orgs._hash(ticket), email=email, org_id=org_id,
-                                   session_id=session_id, created=orgs._now(), used_at=None))
+                                   session_id=session_id, token_hash=token_hash, created=orgs._now(),
+                                   used_at=None))
     con.commit()
     return ticket
 
@@ -295,7 +299,10 @@ def use_ticket(ticket, session_id):
             _TK.c.session_id == (session_id or ""), _TK.c.created >= orgs._now(-TICKET_TTL))
     spent = db.run(con, update(_TK).values(used_at=orgs._now())
                    .where(_TK.c.ticket_hash == orgs._hash(ticket), _TK.c.used_at.is_(None))).rowcount == 1
-    row = db.run(con, select(_TK.c.email, _TK.c.org_id).where(*live[:1], *live[2:])).fetchone() if spent else None
+    row = db.run(con, select(_TK.c.email, _TK.c.org_id, _TK.c.token_hash)
+                 .where(*live[:1], *live[2:])).fetchone() if spent else None
+    if row and orgs.lookup_hash(row[2], con=con) != "ok":
+        row = None
     con.commit()
     return (row[0], row[1]) if row else None
 
@@ -367,7 +374,7 @@ def consent_page(req, name, redirect, email, workspace, sso_cfg):
 <p>Asking: <strong>%s</strong> at <code>%s</code></p>
 <h2>It can, as you</h2>
 <ul><li>Search your team's memory</li><li>Flag and read facts</li>
-<li>Send a chat when you run <code>/csa:send-session</code></li></ul>
+<li>Send chats to your team's memory</li></ul>
 <h2>It cannot</h2>
 <ul><li>Change workspace settings or act as an admin</li><li>Use the rest of CSA's API</li></ul>
 <div class="row"><button id="deny" type="button">Cancel</button><button id="allow" type="button">Allow</button></div>

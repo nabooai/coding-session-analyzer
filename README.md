@@ -104,7 +104,7 @@ Nothing leaves a chat until you type the command, and secrets are stripped first
 
 To search your team's memory from any Claude (claude.ai, Desktop or Claude Code), add CSA as a connector
 with just its address, `<your-csa>/mcp`. Claude opens a CSA sign-in page; you sign in and click **Allow**.
-No token to copy. The connection can search and flag facts as you, never act as an admin. In Claude
+No token to copy. The connection can search, flag facts and send chats as you, never act as an admin. In Claude
 Code: `claude mcp add --transport http csa <your-csa>/mcp`, then `/mcp` to sign in.
 
 ## How it works
