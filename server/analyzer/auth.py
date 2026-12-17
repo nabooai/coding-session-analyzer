@@ -83,11 +83,14 @@ def workspace_admin(principal):
     return principal.get("role") == "admin" and bool(principal.get("email"))
 
 
-def _user_token(cands):
+def _user_token(cands, audience):
     """The first candidate the token store recognises decides, a revoked or expired one included: a
-    dead token must deny outright, never fall through to the shared secret."""
+    dead token must deny outright, never fall through to the shared secret. A token scoped to the MCP
+    server denies anywhere else."""
     for c in cands:
         status, p = orgs.lookup(c)
+        if status == "ok" and p.get("scope") and p["scope"] != audience:
+            return (False, None, "this token signs in to the MCP server only")
         if status == "ok":
             return (True, _principal(p["email"], p["org_id"], role=p["role"], service=p.get("service")), None)
         if status == "revoked":
@@ -106,7 +109,7 @@ def _shared_secret_ok(cands):
     return any(hmac.compare_digest(c.encode("utf-8"), sb) for c in cands)
 
 
-def identify(headers, allow_cookie=False):
+def identify(headers, allow_cookie=False, audience="api"):
     """(ok, principal, err). ok=False ⇒ 401 with `err` as a short human reason. Never raises for a bad
     credential.
 
@@ -123,14 +126,14 @@ def identify(headers, allow_cookie=False):
             cookie = _session_cookie_candidates(headers) if allow_cookie else []
             if not bearer and not cookie:
                 return (False, None, "missing bearer token")
-            hit = _user_token(bearer)
+            hit = _user_token(bearer, audience)
             if hit is not None:
                 return hit
             if _shared_secret_ok(bearer):
                 if orgs.is_multi_tenant():               # fail-closed: True when the control plane is unreadable
                     return (False, None, SHARED_SECRET_RETIRED)
                 return (True, _principal(None, store.DEFAULT_ORG, role="admin"), None)
-            hit = _user_token(cookie)
+            hit = _user_token(cookie, audience)
             if hit is not None:
                 return hit
             return (False, None, "invalid or expired token")

@@ -208,7 +208,7 @@ def test_without_sso_the_link_itself_names_who_signs_in(con):
     assert ok, tok
     assert orgs.machine(tok, con=con)["hostname"] == "web", "recorded as a browser sign-in"
     assert orgs.lookup(tok, con=con)[1] == {"email": "dave@partner.io", "org_id": "acme", "role": "member",
-                                            "service": False}
+                                            "service": False, "scope": None}
     # Nothing was typed: the address came off the link, so the shared invite's "sign in as a
     # colleague" hole does not exist on this path.
     assert cliauth.mint_gate(None, "someone.else@acme.test", "", orgs._hash(token))[0] == "dave@partner.io"
@@ -510,7 +510,7 @@ def test_an_admin_mints_a_service_token_from_the_browser_under_sso(con):
     assert code == 200 and body["ok"], body
     assert body["token"].startswith(orgs.TOKEN_PREFIX)
     assert orgs.lookup(body["token"], con=con) == ("ok", {"email": "atlas@acme.test", "org_id": "acme",
-                                                          "role": "member", "service": True})
+                                                          "role": "member", "service": True, "scope": None})
     (t,) = [t for t in orgs.list_tokens("acme", con=con) if t["hostname"] == "atlas"]
     assert t["active"] and t["expires_at"], "a service token idles out like any other"
     assert orgs.revoke(t["token_hash"], org_id="acme", con=con)

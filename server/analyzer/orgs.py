@@ -894,7 +894,7 @@ def set_role(email, org_id, role, con=None):
     # session could mint one and promote it into a lasting admin credential) or a Chat plugin's token
     # (it sits in a file the model in that chat can read).
     mine = [t for t in tokens if (t["email"] or "").lower() == who and t["active"]
-            and t["hostname"] not in ("web", CHAT_HOSTNAME) and not t["service"]]
+            and t["hostname"] not in ("web", CHAT_HOSTNAME) and not t["service"] and not t["scope"]]
     if not mine:
         return 0
     if role == "member" and any(is_mutating_admin(t) for t in mine) \
@@ -936,7 +936,8 @@ def has_invite(org_id, con=None):
 
 
 BROWSER_HOSTNAMES = ("web", "web-sso")                  # what cliauth.web_login records for a dashboard sign-in
-CHAT_HOSTNAME = "claude-chat"                           # a personal Chat plugin's token: always a member
+CHAT_HOSTNAME = "claude-chat"
+SCOPE_MCP = "mcp"                                       # an OAuth-minted token: the MCP server only, always a member                           # a personal Chat plugin's token: always a member
 
 
 def is_mutating_admin(t):
@@ -952,9 +953,9 @@ def admin_count(org_id, con=None, mutating_only=False):
                if (is_mutating_admin(t) if mutating_only else t["role"] == "admin" and t["active"]))
 
 
-def mint_token(email, org_id, hostname="", con=None, role=None, verified=False, service=False):
+def mint_token(email, org_id, hostname="", con=None, role=None, verified=False, service=False, scope=None):
     """Mint a per-user token and return the plaintext once; only its hash is stored. It carries an idle
-    expiry from birth (_ttl_seconds)."""
+    expiry from birth (_ttl_seconds). scope='mcp' limits it to the MCP server, and it stays a member."""
     con = con or control_db()
     oid = store.valid_org_id(org_id)
     if oid != store.DEFAULT_ORG and not db.run(con, select(literal(1)).select_from(_ORG)
@@ -966,9 +967,11 @@ def mint_token(email, org_id, hostname="", con=None, role=None, verified=False, 
     # role=None inherits the person's existing role, but only for a VERIFIED identity: a typed email
     # (no SSO) could name the admin's address and mint itself admin, so unverified mints are members.
     if role is None:
-        role = (_role_of(email, oid, con) or "member") if verified else "member"
+        role = (_role_of(email, oid, con) or "member") if verified and scope is None else "member"
     if role not in ROLES:
         raise ValueError(f"invalid role {role!r} — 'admin' or 'member'")
+    if scope not in (None, SCOPE_MCP) or (scope and role != "member"):
+        raise ValueError(f"invalid scope {scope!r} for role {role!r}")
     token = TOKEN_PREFIX + secrets.token_urlsafe(32)
     ttl = _ttl_seconds(oid)                              # cross-plane read (org db) before the control write
     # every column bound: the bridge applies no model defaults
@@ -976,7 +979,7 @@ def mint_token(email, org_id, hostname="", con=None, role=None, verified=False, 
         token_hash=_hash(token), email=email.strip(), org_id=oid,
         hostname=(hostname or "").strip()[:80], created=_now(),
         revoked_at=None, last_used_at=None, expires_at=_now(ttl) if ttl else None, role=role,
-        service=1 if service else None))
+        service=1 if service else None, scope=scope))
     _audit(con, "mint_token", oid, f"{email.strip()} @ {(hostname or '-')[:40]}")
     con.commit()
     return token
@@ -1021,12 +1024,13 @@ def lookup(token, con=None):
         con = con or control_db()
         th = _hash(token)
         row = db.run(con, select(_UT.c.email, _UT.c.org_id, _UT.c.revoked_at, _UT.c.last_used_at,
-                                 _UT.c.expires_at, _UT.c.role, _UT.c.service, _ORG.c.domain, _ORG.c.domain_aliases)
+                                 _UT.c.expires_at, _UT.c.role, _UT.c.service, _ORG.c.domain, _ORG.c.domain_aliases,
+                                 _UT.c.scope)
                      .select_from(_UT.outerjoin(_ORG, _ORG.c.id == _UT.c.org_id))
                      .where(_UT.c.token_hash == th)).fetchone()
         if not row:
             return (None, None)
-        email, org_id, revoked_at, last_used, expires_at, role, service, domain, aliases = row
+        email, org_id, revoked_at, last_used, expires_at, role, service, domain, aliases, scope = row
         email = fold_email(email, domain, aliases)       # a token minted before the rename speaks as the new name
         if revoked_at:
             return ("revoked", None)
@@ -1035,7 +1039,8 @@ def lookup(token, con=None):
         store.valid_org_id(org_id)                      # a bad id in the db must deny, not path-escape
         _touch(con, th, last_used, org_id=org_id)
         return ("ok", {"email": email, "org_id": org_id,     # NULL or junk reads as member
-                       "role": role if role in ROLES else "member", "service": bool(service)})
+                       "role": role if role in ROLES and not scope else "member", "service": bool(service),
+                       "scope": scope})
     except Exception as e:                              # a thrown exception must read as deny
         log.warning("token lookup raised: %s", str(e)[:120])
         return (None, None)
@@ -1101,15 +1106,15 @@ def list_tokens(org_id=None, con=None):
     """Every token of one org (None = all), newest first; hashes only."""
     con = con or control_db()
     stmt = select(_UT.c.token_hash, _UT.c.email, _UT.c.org_id, _UT.c.hostname, _UT.c.created,
-                  _UT.c.revoked_at, _UT.c.last_used_at, _UT.c.expires_at, _UT.c.role, _UT.c.service)
+                  _UT.c.revoked_at, _UT.c.last_used_at, _UT.c.expires_at, _UT.c.role, _UT.c.service, _UT.c.scope)
     if org_id is not None:
         stmt = stmt.where(_UT.c.org_id == store.valid_org_id(org_id))
     now = _now()
     return [{"token_hash": th, "email": e, "org_id": o, "hostname": h, "created": c,
              "revoked_at": r, "last_used_at": lu, "expires_at": x,
              "role": ro if ro in ROLES else "member",
-             "active": r is None and not (x and now > x), "service": bool(sv)}
-            for th, e, o, h, c, r, lu, x, ro, sv in db.run(con, stmt.order_by(_UT.c.created.desc()))]
+             "active": r is None and not (x and now > x), "service": bool(sv), "scope": sc}
+            for th, e, o, h, c, r, lu, x, ro, sv, sc in db.run(con, stmt.order_by(_UT.c.created.desc()))]
 
 
 def agent_emails(tokens):
