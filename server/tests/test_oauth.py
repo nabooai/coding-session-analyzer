@@ -317,14 +317,14 @@ def test_a_ticket_sends_one_session_once_as_its_person(server, monkeypatch):
                         lambda sid, content, owner, **kw: sent.append((sid, owner, kw["org_id"])) or {"ok": True})
     ticket = oauth.issue_ticket("dana@acme.test", store.DEFAULT_ORG, "chat-1", connection())
     body = json.dumps({"session_id": "chat-1", "content": "{}", "owner": "boss@acme.test"})
-    hdrs = {"X-CSA-Ticket": ticket, "Content-Type": "application/json"}
+    hdrs = {"Authorization": "Bearer " + ticket, "Content-Type": "application/json"}
     assert call(server, "POST", "/api/ingest", body, hdrs)[0] == 200
     assert sent == [("chat-1", "dana@acme.test", store.DEFAULT_ORG)], "the ticket's person, never the body's owner"
     status, _, out = call(server, "POST", "/api/ingest", body, hdrs)
     assert status == 401 and b"Ask for a new one" in out
     other = oauth.issue_ticket("dana@acme.test", store.DEFAULT_ORG, "chat-1", connection())
     assert call(server, "POST", "/api/ingest", json.dumps({"session_id": "chat-2"}),
-                dict(hdrs, **{"X-CSA-Ticket": other}))[0] == 401
+                dict(hdrs, **{"Authorization": "Bearer " + other}))[0] == 401
     assert oauth.use_ticket(other, "chat-1") is None, "a refused attempt still spends the ticket"
     assert len(sent) == 1
 
@@ -340,7 +340,8 @@ def test_an_expired_ticket_is_refused(server):
 def test_a_ticket_is_no_bearer(server):
     ticket = oauth.issue_ticket("dana@acme.test", store.DEFAULT_ORG, "chat-1", connection())
     assert call(server, "GET", "/api/facts", headers={"Authorization": "Bearer " + ticket})[0] == 401
-    assert call(server, "GET", "/api/facts", headers={"X-CSA-Ticket": ticket})[0] == 401
+    assert call(server, "POST", "/api/ask", json.dumps({"q": "x"}),
+                {"Authorization": "Bearer " + ticket, "Content-Type": "application/json"})[0] == 401
 
 
 @pytest.fixture()
@@ -405,7 +406,8 @@ class _Ctx:
 def test_upload_ticket_is_for_a_signed_in_person_only(mcp_srv):
     out = json.loads(mcp_srv.upload_ticket("chat-9", _Ctx({"email": "dana@acme.test", "org_id": "default"},
                                                           connection())))
-    assert out["ok"] and out["ingest_url"] == "https://csa.acme.test/api/ingest"
+    assert out["ok"] and out["email"] == "dana@acme.test" and out["redaction_min"] in ("secrets", "privacy", "strict")
+    assert "archive_days" in out
     assert oauth.use_ticket(out["ticket"], "chat-9") == ("dana@acme.test", "default")
     out = json.loads(mcp_srv.upload_ticket("chat-9", _Ctx({"email": None, "org_id": "default"}, connection())))
     assert not out["ok"]

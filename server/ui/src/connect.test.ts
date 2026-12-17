@@ -175,7 +175,7 @@ describe("the admin's first-run steps", () => {
 
 describe("chatSteps", () => {
   it("names this server's own host, never a fixed one", () => {
-    expect(chatSteps(BASE)[1]).toContain("csa.example.com");
+    expect(chatSteps(BASE)[2]).toContain("csa.example.com");
     expect(chatSteps("https://csa.other.test:8443").join(" ")).toContain("csa.other.test:8443");
   });
 

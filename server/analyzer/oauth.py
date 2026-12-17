@@ -9,7 +9,7 @@ A registered client is not stored. Its client_id encodes its name and redirect U
 checks those URIs against the allowlist again, so a forged client_id gains nothing over registering.
 
 A chat's hook scripts never see the OAuth token, so the MCP tool `upload_ticket` hands the chat a
-single-use ticket for one session id, which /api/ingest takes in X-CSA-Ticket."""
+single-use ticket for one session id, which /api/ingest takes as its bearer."""
 import base64
 import hashlib
 import html
@@ -354,7 +354,7 @@ def error_page(sentence):
                   % html.escape(sentence))
 
 
-def consent_page(req, name, redirect, email, workspace, sso_cfg):
+def consent_page(req, name, redirect, email, workspace, sso_cfg, archive_days=None):
     """Who is asking, as whom, and what it may do. Without a session, only the way to sign in."""
     app = who_asks(redirect)
     host = urllib.parse.urlsplit(redirect).hostname or ""
@@ -377,6 +377,7 @@ def consent_page(req, name, redirect, email, workspace, sso_cfg):
 <li>Send chats to your team's memory</li></ul>
 <h2>It cannot</h2>
 <ul><li>Change workspace settings or act as an admin</li><li>Use the rest of CSA's API</li></ul>
+<p>%s</p>
 <div class="row"><button id="deny" type="button">Cancel</button><button id="allow" type="button">Allow</button></div>
 <p id="msg" role="status"></p>
 <small>Not you? Sign out of CSA in this browser and start again. To disconnect later, remove CSA from Claude's connectors, or ask a workspace admin to revoke it from Team.</small>
@@ -393,4 +394,5 @@ async function answer(allow) {
 document.getElementById('allow').onclick = () => answer(true);
 document.getElementById('deny').onclick = () => answer(false);
 </script>""" % (html.escape(" · ".join(x for x in ("CSA", workspace) if x)), html.escape(app), html.escape(app[:1].upper() + app[1:]),
-                html.escape(email), html.escape(name), html.escape(host), cliauth._js_string(req)))
+                html.escape(email), html.escape(name), html.escape(host),
+                html.escape(cliauth.retention_sentence(archive_days)), cliauth._js_string(req)))

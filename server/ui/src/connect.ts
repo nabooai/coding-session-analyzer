@@ -80,19 +80,18 @@ export const CONNECT = {
   winNote: "The installer covers macOS and Linux only. On Windows, download the .exe and run setup yourself. SmartScreen warns on it, because the binary is unsigned.",
 
   chatHead: "Claude chat",
-  chatNote: "Your own plugin for Claude Desktop and claude.ai, signed in as you. Nothing leaves a chat until you type /csa:send-session there. Secrets are stripped first.",
+  chatNote: "One plugin for Claude Desktop and claude.ai. You sign in through its CSA connector, so the zip holds no secret. Nothing leaves a chat until you type /csa:send-session there. Secrets are stripped first.",
   chatButton: "Download Chat plugin",
-  chatBusy: "Building your plugin",
-  chatFailed: "Could not build your plugin just now.",
-  chatWarn: "The zip carries your login, so do not share it. Chat runs plugins on paid Claude plans only.",
+  chatWarn: "Chat runs plugins on paid Claude plans only. An older plugin from this page no longer sends: remove it and install this one.",
 } as const;
 
 /** What to do with the zip, in order. The domain is this server's own, so each company allows its own. */
 export function chatSteps(base: string): string[] {
   return [
     "In Claude, open Plugins, then Add, then Upload plugin, and pick the zip.",
+    "Open Settings, Connectors, CSA. Click Connect, sign in to CSA, and click Allow.",
     `In Settings, Capabilities, add ${new URL(base).host} to the allowed domains.`,
-    "Start a new chat. Type /csa:send-session to send it.",
+    "Start a new chat. Type /csa:send-session to send it. Allow upload_ticket if Claude asks.",
   ];
 }
 

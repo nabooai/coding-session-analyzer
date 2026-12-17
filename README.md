@@ -88,13 +88,14 @@ Pick the route that matches how you work. Both send to your own CSA server.
 | You work in | Route | Steps |
 |---|---|---|
 | Claude Code, Desktop's Code tab, Cowork | the binary | `curl -sSL <your-csa>/install \| sh`, then `csa-client cowork pick` to choose which Claude accounts' Cowork sessions to send |
-| Claude chat (Desktop or claude.ai, paid plans) | the chat plugin | the four steps below |
+| Claude chat (Desktop or claude.ai, paid plans) | the chat plugin | the five steps below |
 
-1. On your CSA site, open **Connect a machine** and click **Download Chat plugin**. The zip is yours alone: it
-   carries your server's address and your login.
+1. On your CSA site, open **Connect a machine** and click **Download Chat plugin**. Everyone gets the same zip:
+   it carries your server's address and no secret.
 2. In Claude, open **Plugins**, then **Add**, then **Upload plugin**, and pick the zip.
-3. In **Settings**, **Capabilities**, add your CSA server's domain to the allowed domains.
-4. Start a new chat. Type `/csa:send-session` to send it.
+3. Open **Settings**, **Connectors**, **CSA**. Click **Connect**, sign in to CSA, and click **Allow**.
+4. In **Settings**, **Capabilities**, add your CSA server's domain to the allowed domains.
+5. Start a new chat. Type `/csa:send-session` to send it, and allow `upload_ticket` if Claude asks.
 
 <p align="center">
   <img src="docs/assets/readme/chat-send-session.png" alt="A Claude chat: /send-session runs the CSA plugin and prints the session id with ok=true" width="760">
