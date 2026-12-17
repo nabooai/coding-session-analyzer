@@ -961,7 +961,6 @@ export interface Machine {
   last_used_at: string | null;
 }
 
-/** POST /api/chat-plugin: the signed-in person's own plugin zip, and the file name the server gave it. */
 export async function getMachines(): Promise<Machine[]> {
   return (await getJSON<{ machines: Machine[] }>("/api/machines")).machines;
 }

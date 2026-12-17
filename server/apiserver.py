@@ -1772,6 +1772,9 @@ class Handler(BaseHTTPRequestHandler):
         """The pre-auth onboarding surface (see _public). Returns True if it handled the request."""
         if p == "/install/chat-plugin.zip":                # no secret inside: the connector signs each person in
             base = self._base_url()
+            if auth.current_mode() != "org":
+                self._send(404, {"ok": False, "error": "the Chat plugin signs in with OAuth, which needs CSA_AUTH=org"})
+                return True
             if base is None:
                 self._send(421, {"ok": False, "error": "server misconfigured: CSA_PUBLIC_URL is not set."})
                 return True

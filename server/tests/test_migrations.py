@@ -705,3 +705,16 @@ def test_a_telemetry_migration_does_not_take_the_corpus_writer(tmp_path):
     finally:
         blocker.execute("ROLLBACK")
         blocker.close()
+
+
+def test_the_personal_chat_plugins_tokens_are_retired(tmp_path):
+    db = tmp_path / "control.db"
+    ini = _scratch_ini(tmp_path, "control", db)
+    _alembic(ini, "control", "upgrade", "f3c8e1a2b7d4", cwd=tmp_path)
+    con = sqlite3.connect(db)
+    con.executemany("INSERT INTO user_tokens (token_hash, email, org_id, hostname, created) VALUES (?, ?, 'default', ?, '2026-12-01T00:00:00Z')",
+                    [("h1", "sam@acme.test", "claude-chat"), ("h2", "sam@acme.test", "sam-mbp")])
+    con.commit()
+    _alembic(ini, "control", "upgrade", "head", cwd=tmp_path)
+    rows = dict(con.execute("SELECT hostname, revoked_at FROM user_tokens").fetchall())
+    assert rows["claude-chat"] is not None and rows["sam-mbp"] is None

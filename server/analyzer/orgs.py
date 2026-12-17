@@ -891,8 +891,7 @@ def set_role(email, org_id, role, con=None):
         raise ValueError("set_role requires the member's email")
     tokens = list_tokens(oid, con=con)
     # Never a typed-email sign-in (`web`, an unverified self-assertion), a service token (a stolen
-    # session could mint one and promote it into a lasting admin credential) or a Chat plugin's token
-    # (it sits in a file the model in that chat can read).
+    # session could mint one and promote it into a lasting admin credential) or an OAuth token (scope).
     mine = [t for t in tokens if (t["email"] or "").lower() == who and t["active"]
             and t["hostname"] != "web" and not t["service"] and not t["scope"]]
     if not mine:

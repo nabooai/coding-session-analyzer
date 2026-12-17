@@ -72,6 +72,12 @@ def test_without_a_public_url_there_is_no_plugin(server, monkeypatch):
     assert get(server, {"Host": "csa.evil.test"})[0] == 421
 
 
+def test_without_oauth_there_is_no_plugin(server, monkeypatch):
+    monkeypatch.setenv("CSA_AUTH", "token")
+    monkeypatch.setenv("CSA_AUTH_TOKEN", "s" * 40)
+    assert get(server)[0] == 404
+
+
 def test_the_personal_plugin_route_is_gone(server):
     u = urllib.parse.urlsplit(server)
     c = http.client.HTTPConnection(u.hostname, u.port)
