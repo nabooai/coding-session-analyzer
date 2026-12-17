@@ -329,6 +329,12 @@ def test_a_ticket_sends_one_session_once_as_its_person(server, monkeypatch):
     assert len(sent) == 1
 
 
+def test_a_ticket_needs_a_whole_session_id(server):
+    for bad in ("sess-1\n", "../x", "a/b", ""):
+        with pytest.raises(ValueError):
+            oauth.issue_ticket("dana@acme.test", store.DEFAULT_ORG, bad, connection())
+
+
 def test_an_expired_ticket_is_refused(server):
     ticket = oauth.issue_ticket("dana@acme.test", store.DEFAULT_ORG, "chat-1", connection())
     con = orgs.control_db()

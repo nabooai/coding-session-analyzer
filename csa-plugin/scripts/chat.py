@@ -16,13 +16,14 @@ SEND_COMMAND = re.compile(r"\s*/(?:[\w-]+:)?send-session\b")
 
 
 def chat_server():
-    """The address server.json names, https or loopback http, else ""."""
+    """The address server.json names, exactly https://host[:port] or loopback http, else ""."""
     try:
         with open(SERVER_FILE, encoding="utf-8") as f:
             server = server_of(json.load(f))
     except (OSError, ValueError, AttributeError):
         return ""
-    return server if re.match(r"https://|http://(127\.0\.0\.1|localhost)(:\d+)?\Z", server) else ""
+    ok = re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d{1,5})?|http://(127\.0\.0\.1|localhost)(:\d{1,5})?", server, re.A)
+    return server if ok else ""
 
 
 def hook_turn(role):

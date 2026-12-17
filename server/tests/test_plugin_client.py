@@ -1295,6 +1295,16 @@ def test_a_chat_plugin_naming_a_plain_http_server_records_nothing(home, tmp_path
     assert chat_lines(home) == []
 
 
+@pytest.mark.parametrize("server", ["https://good.test@evil.test", "https://user:pw@evil.test", "https://a b",
+                                    "https://evil.test\n", "https://x.test/\nfoo", "http://csa.acme.test",
+                                    "javascript:alert(1)", " https://csa.acme.test"])
+def test_a_chat_sends_only_to_a_plain_address(tmp_path, monkeypatch, server):
+    chat = importlib.import_module("chat")
+    (tmp_path / "server.json").write_text(json.dumps({"server": server}))
+    monkeypatch.setattr(chat, "SERVER_FILE", str(tmp_path / "server.json"))
+    assert chat.chat_server() == ""
+
+
 def chat_transcript(home):
     folder = home / ".claude" / "projects" / "-claude-chat"
     folder.mkdir(parents=True, exist_ok=True)

@@ -36,7 +36,7 @@ TICKET_TTL = 10 * 60
 TICKET_PREFIX = "tkt_"
 CLIENT_PREFIX = "csa-client-"
 _MAX_ROWS = 10000
-_SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 
 def mcp_url(base):
@@ -275,7 +275,7 @@ def revoke(form):
 def issue_ticket(email, org_id, session_id, token_hash):
     """A ticket that sends `session_id` to /api/ingest once, as `email`, within TICKET_TTL, while the
     connection `token_hash` that asked for it is still live."""
-    if not _SESSION_ID.match(session_id or ""):
+    if not _SESSION_ID.fullmatch(session_id or ""):
         raise ValueError("session_id must be the chat's session id")
     if not email:
         raise ValueError("an upload ticket needs a signed-in person")

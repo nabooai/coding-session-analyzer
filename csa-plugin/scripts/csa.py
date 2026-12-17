@@ -451,8 +451,8 @@ def send(cfg, sid, path):
         return "down"
     note_auth(status)
     if status == 401:
-        log("send %s FAILED: HTTP 401. This machine's credential is no longer accepted. Run /csa:connect. "
-            "Nothing is lost: sessions wait here and ship once you do." % sid)
+        log("send %s FAILED: HTTP 401. %s" % (sid, "The upload ticket was refused." if str(cfg.get("auth_token")).startswith("tkt_") else
+            "This machine's credential is no longer accepted. Run /csa:connect. Nothing is lost: sessions wait here and ship once you do."))
         return "unauthorized"
     if status == 413:
         return "too_large"
