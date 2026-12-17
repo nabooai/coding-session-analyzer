@@ -1283,6 +1283,20 @@ def test_a_personal_plugin_lays_down_its_login_once(home, tmp_path):
     assert json.loads(cfg.read_text())["identity"] == "chosen@acme.test", "an existing login always wins"
 
 
+def test_the_first_prompt_is_recorded_even_before_the_start_hook_finished(home, stub, tmp_path):
+    plugin = tmp_path / "plugin"
+    shutil.copytree(REPO / "csa-plugin", plugin)
+    login = connect_config(home, stub.url, shipping="plugin-manual")
+    (home / ".csa" / "config.json").unlink()
+    (plugin / "login.json").write_text(json.dumps(login))
+    hooks = json.loads((plugin / "hooks" / "hooks.json").read_text())["hooks"]
+    cmd = [h["command"] for e in hooks["UserPromptSubmit"] for h in e["hooks"] if " turn user" in h["command"]][0]
+    event = json.dumps({"session_id": CHAT_SID, "transcript_path": "", "prompt": "the very first question"})
+    env = dict(os.environ, HOME=str(home), CLAUDE_PLUGIN_ROOT=str(plugin), CLAUDE_CODE_REMOTE="true")
+    subprocess.run(["sh", "-c", cmd], input=event.encode(), env=env, check=True, timeout=30)
+    assert [x["message"]["content"][0]["text"] for x in chat_lines(home)] == ["the very first question"]
+
+
 def test_the_stop_hook_records_chat_turns():
     hooks = json.loads((REPO / "csa-plugin" / "hooks" / "hooks.json").read_text())["hooks"]
     commands = {event: " ".join(h["command"] for e in entries for h in e["hooks"]) for event, entries in hooks.items()}
