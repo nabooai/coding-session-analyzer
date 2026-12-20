@@ -5,11 +5,15 @@ Source for the light and dark loops at the top of the repository README:
 - `../how-it-works-light.gif`
 - `../how-it-works-dark.gif`
 
-`index.html` is the scene. The names on it are the fictional demo team. The stages follow the product: a Claude Code session redacted on the laptop (`[REDACTED:…]` from `analyzer/redact.py`), facts (`decision`, `gotcha`) and entities (`ticket`, `service`, `file`) from `analyzer/extract.py`, then SQLite `docs` (FTS5 / BM25) and `relations` (here `references` and `fixes`). The last column is the MCP `ask` tool: a keyword hit, and the one-hop neighbor walk in `analyzer/search.py`.
+`index.html` is the scene, in the landing palette: paper, the Source Serif 4 wordmark, Inter, and the graph node colors. Names are the fictional demo team in `server/ui/src/landing.ts`. Pi and Claude Code are the harnesses `analyzer/harness.py` parses. Codex, Cursor, and GitHub Copilot stay marked next, as on the landing.
+
+The harness marks are the PNGs the landing already serves from `server/ui/public/logos/`. They are not redrawn. The Ring and the search mark are the product glyphs in `server/ui/src/main.ts`. The four small stage marks in the corner are original geometry in that same ink.
+
+The motion: a session drops in from a live harness, a key becomes `[REDACTED:openai_key]` (`analyzer/redact.py`), a decision and a gotcha plus a ticket, a service, and a file settle into the graph (`analyzer/extract.py`), and `ask` lights an FTS5 hit plus the one-hop `fixes` edge (`analyzer/search.py`).
 
 ## Regenerate
 
-From this directory, with Google Chrome and ffmpeg installed (gifsicle optional, makes the file smaller):
+From this directory, with Google Chrome and ffmpeg installed:
 
 ```sh
 node render.mjs

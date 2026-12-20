@@ -20,8 +20,8 @@ const HTML = join(HERE, "index.html");
 const OUT_DIR = resolve(HERE, "..");
 const FPS = 12;
 const SCALE = 2;
-const WIDTH = 1080;
-const HEIGHT = 392;
+const WIDTH = 1180;
+const HEIGHT = 540;
 
 const html = readFileSync(HTML, "utf8");
 if (/[\u2013\u2014]/.test(html)) {
@@ -149,19 +149,13 @@ function ffmpeg(args) {
 async function encode(dir, out) {
   const palette = join(dir, "palette.png");
   await ffmpeg(["-y", "-framerate", String(FPS), "-i", join(dir, "frame-%04d.png"),
-    "-vf", "palettegen=max_colors=96:stats_mode=diff:reserve_transparent=0", palette]);
+    "-vf", "palettegen=max_colors=128:stats_mode=diff:reserve_transparent=0", palette]);
   const raw = join(dir, "raw.gif");
   await ffmpeg(["-y", "-framerate", String(FPS), "-i", join(dir, "frame-%04d.png"), "-i", palette,
     "-lavfi", "paletteuse=dither=none:diff_mode=rectangle", "-loop", "0", raw]);
-  try {
-    await new Promise((resolveP, reject) => {
-      const child = spawn("gifsicle", ["-O3", "--colors", "96", "--loopcount=0", raw, "-o", out], { stdio: "inherit" });
-      child.on("exit", (code) => code === 0 ? resolveP() : reject(new Error("gifsicle " + code)));
-    });
-  } catch {
-    const { copyFileSync } = await import("node:fs");
-    copyFileSync(raw, out);
-  }
+  // Keep full frames. A diff optimizer leaves ghosts behind the logos that travel.
+  const { copyFileSync } = await import("node:fs");
+  copyFileSync(raw, out);
 }
 
 rmSync(join(tmpdir(), "csa-how-chrome"), { recursive: true, force: true });
@@ -185,7 +179,7 @@ try {
       console.log("stills", dir);
     }
   } else {
-    const duration = 10000;
+    const duration = 9000;
     const n = Math.round(duration / 1000 * FPS);
     const times = Array.from({ length: n }, (_, i) => Math.round(i * (duration / n)));
     for (const theme of themes) {

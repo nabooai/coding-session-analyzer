@@ -26,11 +26,11 @@ Your team's finished coding sessions become searchable, evidence-backed facts, r
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/how-it-works-dark.gif">
-    <img src="docs/assets/readme/how-it-works-light.gif" width="1080" alt="Four stages, left to right. Mara Okafor's Claude Code session on the billing project streams in, and the repro key is replaced on the laptop with [REDACTED:openai_key]. Extraction lifts a decision, a gotcha, ticket BILL-418, service billing-api, and file api/retry.py. Those land in SQLite as FTS5 docs rows and a relations graph: api/retry.py references BILL-418, which fixes billing-api. Jules Renner later calls ask: why does billing-api retry 429s. The reply shows an FTS5 keyword hit on the decision and the one-hop fixes relation, citing Mara's session. Illustrative.">
+    <img src="docs/assets/readme/how-it-works-light.gif" width="1080" alt="CSA wordmark and harness marks. Pi and Claude Code are in color. Codex, Cursor, and GitHub Copilot are marked next. A Claude Code session and a Pi session drop into a knowledge graph, and a key becomes [REDACTED:openai_key]. A decision and a gotcha pop out as colored nodes, with a ticket, a service, and a file. An ask, why retry 429s, lights the FTS5 hit and the one-hop fixes relation back to Mara Okafor's session. Illustrative.">
   </picture>
 </p>
 
-<p align="center"><sub>Illustrative. A session is redacted on the laptop, mined into facts and entities, indexed in SQLite, and found later by keyword or by relation.</sub></p>
+<p align="center"><sub>Illustrative. Sessions from the harnesses CSA reads settle into a graph. A later ask lights the keyword hit and the relation.</sub></p>
 
 ## Why
 
