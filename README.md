@@ -24,8 +24,13 @@ Your team's finished coding sessions become searchable, evidence-backed facts, r
 </p>
 
 <p align="center">
-  <img src="docs/assets/readme/discover.png" alt="CSA search: a query for &quot;rate limit&quot; returns decisions from teammates' sessions, each with its quote, author and project (synthetic data)" width="760">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/how-it-works-dark.gif">
+    <img src="docs/assets/readme/how-it-works-light.gif" width="1080" alt="CSA wordmark and harness marks. Pi and Claude Code are in color. Codex, Cursor, and GitHub Copilot are marked next. A Claude Code session and a Pi session drop into a knowledge graph, and a key becomes [REDACTED:openai_key]. A decision and a gotcha pop out as colored nodes, with a ticket, a service, and a file. An ask, why retry 429s, lights the FTS5 hit and the one-hop fixes relation back to Mara Okafor's session. Illustrative.">
+  </picture>
 </p>
+
+<p align="center"><sub>Illustrative. Sessions from the harnesses CSA reads settle into a graph. A later ask lights the keyword hit and the relation.</sub></p>
 
 ## Why
 
@@ -119,6 +124,10 @@ Code: `claude mcp add --transport http csa <your-csa>/mcp`, then `/mcp` to sign 
 ```
 
 The laptop holds no model, key or database. Details: [architecture](docs/architecture.md).
+
+<p align="center">
+  <img src="docs/assets/readme/discover.png" alt="CSA search: a query for &quot;rate limit&quot; returns decisions from teammates' sessions, each with its quote, author and project (synthetic data)" width="760">
+</p>
 
 ## Self-hosted and private
 

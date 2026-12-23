@@ -5,6 +5,10 @@
 CSA captures the coding decisions already buried in Claude Code sessions, extracts evidence-backed facts,
 and makes them searchable by exact technical terms, people, projects, and dates.
 
+![CSA wordmark and harness marks. Pi and Claude Code are in color. Codex, Cursor, and GitHub Copilot are marked next. Sessions drop into a knowledge graph, a key is redacted, and an ask lights a keyword hit and a one-hop relation. Illustrative.](assets/how-it-works-light.gif)
+
+Illustrative. Sessions from the harnesses CSA reads settle into a graph. A later ask lights the keyword hit and the relation.
+
 - Ask why a service uses Postgres instead of SQLite and open the session evidence.
 - Find repeated work that should become a team skill.
 - Share selected projects without granting access to every private session.

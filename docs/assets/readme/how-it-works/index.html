@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>CSA · how it works</title>
+<script>
+(function () {
+  var t = new URLSearchParams(location.search).get("theme");
+  if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t);
+})();
+</script>
+<style>
+@font-face { font-family: "Inter"; font-weight: 400; src: url("../../../../server/ui/public/fonts/inter-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-weight: 500; src: url("../../../../server/ui/public/fonts/inter-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-weight: 600; src: url("../../../../server/ui/public/fonts/inter-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Source Serif 4"; font-weight: 700; src: url("../../../../server/ui/public/fonts/source-serif-4-latin-700-normal.woff2") format("woff2"); }
+
+:root {
+  color-scheme: light;
+  --paper: #f8f5ee; --card: #fffdf8; --line: #e4dfd3; --muted: #726d62; --ink: #1b1d22;
+  --edge: #cfc9bd; --n-grey: #d5d0c5; --warn: #9a6d12;
+  --n-session: #8f84d8; --n-decision: #5aa46a; --n-gotcha: #ef8a3f;
+  --sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --serif: "Source Serif 4", Georgia, serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #1b1a17; --card: #23221e; --line: #37352f; --muted: #a59e90; --ink: #ece7db;
+  --edge: #4a4740; --n-grey: #45423b; --warn: #d3a54a;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #1b1a17; --card: #23221e; --line: #37352f; --muted: #a59e90; --ink: #ece7db;
+    --edge: #4a4740; --n-grey: #45423b; --warn: #d3a54a;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; width: 1180px; height: 540px; overflow: hidden; background: var(--paper); }
+body {
+  color: var(--ink);
+  font: 400 14px/1.35 var(--sans);
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+}
+.board { position: relative; width: 1180px; height: 540px; box-shadow: inset 0 0 0 1px var(--line); }
+.top, .harnesses { position: relative; z-index: 2; }
+.top { display: flex; align-items: center; justify-content: space-between; padding: 16px 28px 0; }
+.brand { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); }
+.brand svg { width: 22px; height: 22px; }
+.brand b { font: 700 28px/1 var(--serif); letter-spacing: -0.02em; }
+.steps { display: flex; gap: 14px; align-items: center; color: var(--line); }
+.steps svg { width: 18px; height: 18px; display: block; }
+.steps .on { color: var(--ink); }
+
+.harnesses { display: flex; justify-content: center; align-items: center; margin: 14px 40px 0; }
+.h {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 0 18px; border-left: 1px solid var(--line);
+  font-size: 15px; font-weight: 500; color: var(--ink);
+}
+.h:first-child { border-left: 0; }
+.h img { width: 22px; height: 22px; object-fit: contain; display: block; }
+.h.next { color: var(--muted); }
+.h.next img { opacity: .38; filter: grayscale(1); }
+.h em {
+  font-style: normal; font-size: 9px; font-weight: 600; letter-spacing: .06em;
+  text-transform: uppercase; padding: 1px 5px; border: 1px solid var(--line); border-radius: 999px;
+}
+:root[data-theme="dark"] img.mono { filter: invert(1); }
+:root[data-theme="dark"] .h.next img.mono { filter: invert(1) grayscale(1); opacity: .55; }
+:root[data-theme="dark"] .h.next img:not(.mono) { filter: grayscale(1); opacity: .5; }
+
+.graph { position: absolute; inset: 0; pointer-events: none; }
+.graph svg { position: absolute; inset: 0; width: 1180px; height: 540px; }
+.dot { position: absolute; border-radius: 50%; transform: translate(-50%, -50%); }
+.grey { background: var(--n-grey); }
+.session { background: var(--n-session); }
+.decision { background: var(--n-decision); }
+.gotcha { background: var(--n-gotcha); }
+.entity { background: var(--card); box-shadow: inset 0 0 0 1px var(--line); }
+.ring {
+  position: absolute; border-radius: 50%; transform: translate(-50%, -50%);
+  border: 1.5px solid var(--ink); display: none;
+}
+.hot .ring { display: block; }
+.lab { position: absolute; transform: translateY(-50%); white-space: nowrap; }
+.lab.right { left: 22px; }
+.lab.left { right: 28px; text-align: right; }
+.lab.under { left: 50%; top: 18px; transform: translateX(-50%); text-align: center; }
+.lab .t { font-size: 13px; font-weight: 600; letter-spacing: -0.011em; }
+.lab .s { font-size: 12px; color: var(--muted); margin-top: 1px; }
+.lab .q { font-size: 12px; color: var(--muted); margin-top: 1px; }
+.tiny { font: 500 11px/1 var(--sans); color: var(--muted); margin-top: 2px; }
+.redact { font: 500 12px/1.3 var(--mono); color: var(--warn); margin-top: 3px; }
+.edge-lab {
+  position: absolute; transform: translate(-50%, -50%);
+  font: 500 10px/1 var(--mono); color: var(--muted); background: var(--paper); padding: 0 3px;
+}
+.ask {
+  z-index: 3;
+  position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%);
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 36px; padding: 0 16px 0 12px; border-radius: 999px;
+  background: var(--card); border: 1px solid var(--line); color: var(--ink);
+}
+.ask.on { border-color: var(--ink); }
+.ask svg { width: 15px; height: 15px; color: var(--muted); flex: none; }
+.ask .tool { font: 500 12px/1 var(--mono); color: var(--muted); }
+.ask .q { font-size: 14px; font-weight: 500; letter-spacing: -0.011em; }
+.flyer { position: absolute; width: 22px; height: 22px; transform: translate(-50%, -50%); object-fit: contain; }
+</style>
+</head>
+<body>
+<div class="board" id="board">
+  <div class="top">
+    <div class="brand">
+      <svg viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="11" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="13" cy="13" r="6" fill="currentColor"/></svg>
+      <b>CSA</b>
+    </div>
+    <div class="steps">
+      <svg id="st0" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="4" fill="currentColor"/></svg>
+      <svg id="st1" viewBox="0 0 18 18" aria-hidden="true"><circle cx="5" cy="12" r="2" fill="currentColor"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="13" cy="12" r="2" fill="currentColor"/></svg>
+      <svg id="st2" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 12 L9 6 L14 12" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="4" cy="12" r="2" fill="currentColor"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="14" cy="12" r="2" fill="currentColor"/></svg>
+      <svg id="st3" viewBox="0 0 18 18" aria-hidden="true"><circle cx="8" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M11 11 L15 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    </div>
+  </div>
+  <div class="harnesses">
+    <span class="h" id="h-pi"><img class="mono" src="../../../../server/ui/public/logos/pi.png" alt="">Pi</span>
+    <span class="h next" id="h-codex"><img src="../../../../server/ui/public/logos/codex.png" alt="">Codex<em>next</em></span>
+    <span class="h" id="h-claude"><img src="../../../../server/ui/public/logos/claude-code.png" alt="">Claude Code</span>
+    <span class="h next" id="h-cursor"><img class="mono" src="../../../../server/ui/public/logos/cursor.png" alt="">Cursor<em>next</em></span>
+    <span class="h next" id="h-copilot"><img class="mono" src="../../../../server/ui/public/logos/copilot.png" alt="">GitHub Copilot<em>next</em></span>
+  </div>
+  <div class="graph"><svg id="wires" viewBox="0 0 1180 540"></svg></div>
+  <div class="ask" id="ask">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5 L14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    <span class="tool">ask</span>
+    <span class="q">why retry 429s</span>
+  </div>
+</div>
+<script>
+var DURATION = 9000;
+var HOLD = 800;
+var FADE_END = 980;
+var SETTLE = 6400;
+
+var GREY = [
+  [150, 240, 5], [190, 320, 3.5], [250, 200, 4], [130, 370, 3], [210, 440, 4.5],
+  [330, 170, 3], [1020, 210, 4], [1080, 290, 3.5], [1040, 390, 5], [960, 450, 3.5],
+  [700, 158, 3], [470, 158, 3.5], [860, 158, 3]
+];
+var GREY_EDGES = [[0, 1], [0, 2], [1, 4], [2, 5], [6, 7], [7, 8], [8, 9], [6, 11], [10, 12]];
+
+var REST = {
+  claude: [560, 286, 12],
+  pi: [230, 268, 10],
+  decision: [760, 178, 7],
+  gotcha: [700, 360, 6.5],
+  ticket: [840, 286, 6],
+  service: [980, 328, 6],
+  file: [800, 418, 5]
+};
+
+var AT = {
+  claude: 1100, key: 1500, red: 2050, pi: 1750,
+  facts: 2500, ents: 3200, ask: 4100, fts: 4700, hop: 5300, cite: 5750
+};
+
+function smooth(t, a, b) {
+  if (t <= a) return 0;
+  if (t >= b) return 1;
+  var x = (t - a) / (b - a);
+  return x * x * (3 - 2 * x);
+}
+function snap(v) { return v >= 0.5 ? 1 : 0; }
+function phase(t) {
+  if (t < HOLD || t >= SETTLE) return "full";
+  if (t < FADE_END) return "fade";
+  return "build";
+}
+function showAt(t, at) {
+  var p = phase(t);
+  if (p === "full") return 1;
+  if (p === "fade") return snap(1 - smooth(t, HOLD, FADE_END));
+  return snap(smooth(t, at, at + 160));
+}
+function travel(t, at) {
+  var p = phase(t);
+  if (p === "full") return 1;
+  if (p === "fade") return showAt(t, at);
+  if (t < at) return 0;
+  return smooth(t, at, at + 420);
+}
+
+var board = document.getElementById("board");
+var svg = document.getElementById("wires");
+var wires = {};
+
+function el(tag, cls) {
+  var n = document.createElement(tag);
+  if (cls) n.className = cls;
+  return n;
+}
+function place(node, x, y) {
+  node.style.left = Math.round(x) + "px";
+  node.style.top = Math.round(y) + "px";
+}
+function label(parent, side, title, sub) {
+  var lab = el("div", "lab " + side);
+  var t = el("div", "t"); t.textContent = title; lab.appendChild(t);
+  if (sub) { var s = el("div", "s"); s.textContent = sub; lab.appendChild(s); }
+  parent.appendChild(lab);
+  return lab;
+}
+function line(id) {
+  var ln = document.createElementNS("http://www.w3.org/2000/svg", "line");
+  ln.setAttribute("stroke", "var(--edge)");
+  ln.setAttribute("stroke-width", "1");
+  svg.appendChild(ln);
+  return ln;
+}
+
+GREY.forEach(function (g, i) {
+  var d = el("div", "dot grey");
+  d.style.width = d.style.height = (g[2] * 2) + "px";
+  place(d, g[0], g[1]);
+  board.appendChild(d);
+});
+GREY_EDGES.forEach(function (e) {
+  var ln = line();
+  ln.setAttribute("x1", GREY[e[0]][0]); ln.setAttribute("y1", GREY[e[0]][1]);
+  ln.setAttribute("x2", GREY[e[1]][0]); ln.setAttribute("y2", GREY[e[1]][1]);
+  ln.setAttribute("stroke-opacity", "0.85");
+});
+
+function hub(id, r) {
+  var wrap = el("div");
+  wrap.id = id;
+  wrap.style.position = "absolute";
+  wrap.style.width = wrap.style.height = "0";
+  var ring = el("div", "ring");
+  ring.style.width = ring.style.height = (r * 2 + 14) + "px";
+  var d = el("div", "dot session");
+  d.style.width = d.style.height = (r * 2) + "px";
+  wrap.appendChild(ring); wrap.appendChild(d);
+  board.appendChild(wrap);
+  return wrap;
+}
+function fact(id, kind, r) {
+  var wrap = el("div");
+  wrap.id = id;
+  wrap.style.position = "absolute";
+  wrap.style.width = wrap.style.height = "0";
+  var ring = el("div", "ring");
+  ring.style.width = ring.style.height = (r * 2 + 10) + "px";
+  var d = el("div", "dot " + kind);
+  d.style.width = d.style.height = (r * 2) + "px";
+  wrap.appendChild(ring); wrap.appendChild(d);
+  board.appendChild(wrap);
+  return wrap;
+}
+
+var nClaude = hub("n-claude", REST.claude[2]);
+var labC = label(nClaude, "left", "Retry policy", "Mara Okafor · Jun 3, 2024");
+var red = el("div", "redact"); red.id = "redact"; red.textContent = "[REDACTED:openai_key]";
+labC.appendChild(red);
+var raw = el("div", "redact"); raw.id = "raw";
+raw.textContent = ["sk-", "demo", "\u2026"].join("");
+raw.style.color = "var(--ink)";
+labC.appendChild(raw);
+
+var nPi = hub("n-pi", REST.pi[2]);
+label(nPi, "under", "Billing resets", "Jules Renner · Jun 6, 2024");
+
+var nDec = fact("n-dec", "decision", REST.decision[2]);
+var labD = label(nDec, "right", "Retry 429s with jitter", "");
+var cite = el("div", "q"); cite.id = "cite"; cite.textContent = "\"back off with jitter on 429s\"";
+labD.appendChild(cite);
+var fts = el("div", "tiny"); fts.id = "fts"; fts.textContent = "FTS5";
+labD.appendChild(fts);
+
+var nGot = fact("n-got", "gotcha", REST.gotcha[2]);
+label(nGot, "under", "429s at one a second", "");
+var nTicket = fact("n-ticket", "entity", REST.ticket[2]);
+label(nTicket, "under", "PAY-418", "ticket");
+var nSvc = fact("n-svc", "entity", REST.service[2]);
+label(nSvc, "under", "payments-api", "service");
+var nFile = fact("n-file", "entity", REST.file[2]);
+label(nFile, "under", "api/retry.py", "file");
+
+["e-cd", "e-cg", "e-ct", "e-tf", "e-fix"].forEach(function (id) { wires[id] = line(id); });
+var fixLab = el("div", "edge-lab"); fixLab.id = "fixlab"; fixLab.textContent = "fixes";
+board.appendChild(fixLab);
+var hopLab = el("div", "tiny"); hopLab.id = "hoplab"; hopLab.textContent = "1-hop";
+hopLab.style.position = "absolute";
+board.appendChild(hopLab);
+
+var flyerC = el("img", "flyer"); flyerC.src = document.querySelector("#h-claude img").src;
+var flyerP = el("img", "flyer"); flyerP.src = document.querySelector("#h-pi img").src;
+flyerP.classList.add("mono");
+board.appendChild(flyerC); board.appendChild(flyerP);
+
+function center(id) {
+  var b = board.getBoundingClientRect();
+  var host = document.getElementById(id);
+  var r = (host.querySelector("img") || host).getBoundingClientRect();
+  return { x: r.left - b.left + r.width / 2, y: r.top - b.top + r.height / 2 };
+}
+function vis(node, v) { node.style.display = v ? "" : "none"; }
+function seg(ln, x1, y1, x2, y2, on) {
+  ln.setAttribute("x1", Math.round(x1)); ln.setAttribute("y1", Math.round(y1));
+  ln.setAttribute("x2", Math.round(x2)); ln.setAttribute("y2", Math.round(y2));
+  ln.setAttribute("stroke", on ? "var(--ink)" : "var(--edge)");
+  ln.setAttribute("stroke-width", on ? "1.6" : "1");
+}
+
+function seek(ms) {
+  var t = ((ms % DURATION) + DURATION) % DURATION;
+  var full = phase(t) === "full";
+  var cl = showAt(t, AT.claude);
+  var pi = showAt(t, AT.pi);
+  var facts = showAt(t, AT.facts + 380);
+  var ents = showAt(t, AT.ents + 380);
+  var askOn = showAt(t, AT.ask);
+  var ftsOn = showAt(t, AT.fts);
+  var hopOn = showAt(t, AT.hop);
+  var citeOn = showAt(t, AT.cite);
+  var redOn = showAt(t, AT.red);
+  var rawOn = phase(t) === "build" && showAt(t, AT.key) && !redOn;
+
+  var oC = center("h-claude");
+  var oP = center("h-pi");
+  var kC = travel(t, AT.claude);
+  var kP = travel(t, AT.pi);
+  var cxy = [oC.x + (REST.claude[0] - oC.x) * (cl ? kC : 0), oC.y + (REST.claude[1] - oC.y) * (cl ? kC : 0)];
+  var pxy = [oP.x + (REST.pi[0] - oP.x) * (pi ? kP : 0), oP.y + (REST.pi[1] - oP.y) * (pi ? kP : 0)];
+  var arrivedC = full || (cl && kC > 0.92);
+  var arrivedP = full || (pi && kP > 0.92);
+  vis(flyerC, cl && !arrivedC && Math.hypot(cxy[0] - oC.x, cxy[1] - oC.y) > 16);
+  vis(flyerP, pi && !arrivedP && Math.hypot(pxy[0] - oP.x, pxy[1] - oP.y) > 16);
+  vis(nClaude, arrivedC);
+  vis(nPi, arrivedP);
+  place(flyerC, cl ? cxy[0] : oC.x, cl ? cxy[1] : oC.y);
+  place(flyerP, pi ? pxy[0] : oP.x, pi ? pxy[1] : oP.y);
+  place(nClaude, REST.claude[0], REST.claude[1]);
+  place(nPi, REST.pi[0], REST.pi[1]);
+
+  vis(raw, rawOn);
+  vis(red, redOn === 1);
+
+  function settle(id, key, from, at) {
+    var node = document.getElementById(id);
+    var k = full ? 1 : travel(t, at);
+    var on = full || showAt(t, at);
+    vis(node, on);
+    var landed = full || k > 0.92;
+    var labs = node.querySelectorAll(".lab");
+    for (var i = 0; i < labs.length; i++) vis(labs[i], on && landed);
+    var x = from[0] + (REST[key][0] - from[0]) * k;
+    var y = from[1] + (REST[key][1] - from[1]) * k;
+    place(node, x, y);
+    return [x, y];
+  }
+  var hubC = REST.claude;
+  var d = settle("n-dec", "decision", hubC, AT.facts);
+  var g = settle("n-got", "gotcha", hubC, AT.facts);
+  var tk = settle("n-ticket", "ticket", hubC, AT.ents);
+  var sv = settle("n-svc", "service", hubC, AT.ents);
+  var fl = settle("n-file", "file", hubC, AT.ents);
+
+  vis(cite, citeOn === 1);
+  vis(fts, ftsOn === 1);
+  vis(document.getElementById("ask"), askOn === 1);
+  document.getElementById("ask").classList.toggle("on", ftsOn === 1);
+
+  var showE = facts === 1;
+  var showR = ents === 1;
+  vis(wires["e-cd"], showE); vis(wires["e-cg"], showE); vis(wires["e-ct"], showR);
+  vis(wires["e-tf"], showR); vis(wires["e-fix"], showR);
+  seg(wires["e-cd"], hubC[0], hubC[1], d[0], d[1], ftsOn === 1);
+  seg(wires["e-cg"], hubC[0], hubC[1], g[0], g[1], false);
+  seg(wires["e-ct"], hubC[0], hubC[1], tk[0], tk[1], false);
+  seg(wires["e-tf"], tk[0], tk[1], fl[0], fl[1], false);
+  seg(wires["e-fix"], tk[0], tk[1], sv[0], sv[1], hopOn === 1);
+  var mx = (tk[0] + sv[0]) / 2, my = (tk[1] + sv[1]) / 2;
+  vis(fixLab, showR);
+  place(fixLab, mx, my - 8);
+  vis(hopLab, hopOn === 1);
+  place(hopLab, mx, my + 12);
+
+  nClaude.classList.toggle("hot", ftsOn === 1);
+  nDec.classList.toggle("hot", ftsOn === 1);
+  nTicket.classList.toggle("hot", hopOn === 1);
+  nSvc.classList.toggle("hot", hopOn === 1);
+
+  var stage = 0;
+  if (full || citeOn) stage = 4;
+  else if (askOn || hopOn || ftsOn) stage = 3;
+  else if (ents || facts) stage = 2;
+  else if (cl) stage = 1;
+  for (var i = 0; i < 4; i++) document.getElementById("st" + i).classList.toggle("on", i < stage);
+}
+
+window.DURATION = DURATION;
+window.seek = seek;
+seek(0);
+</script>
+</body>
+</html>
