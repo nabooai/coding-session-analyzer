@@ -107,6 +107,8 @@ services:
       <<: *llm-provider
       CSA_MCP_BIND: "0.0.0.0"
       CSA_MCP_PORT: "58768"
+      CSA_PUBLIC_URL: ${CSA_PUBLIC_URL:?set CSA_PUBLIC_URL in .env to the URL people will type, e.g. https://csa.example.com}
+      CSA_MCP_URL: ${CSA_MCP_URL:-${CSA_PUBLIC_URL}/mcp}   # sign-in discovery names both
       CSA_AUTH: ${CSA_AUTH:-org}
       CSA_AUTH_TOKEN: ${CSA_AUTH_TOKEN:-}
       # ca: SSL_CERT_FILE: /app/certs/ca.crt

@@ -28,10 +28,15 @@ export function parseChecksums(text: string): Record<string, string> {
 /** What a machine row reads as. `created` is when setup finished; `last_used_at` is throttled to
  *  hourly server-side (orgs._touch), so a machine that just connected legitimately shows no contact
  *  yet and the copy must not read as a failure. */
-export function machineLine(m: Machine, fmtDate: (iso: string) => string): string {
-  const seen = m.last_used_at ? `last contact ${fmtDate(m.last_used_at)}` : "no contact yet";
+export function machineLine(m: Machine, fmtDate: (iso: string) => string, now = Date.now()): string {
+  const quiet = m.last_used_at ? Math.floor((now - Date.parse(m.last_used_at)) / 86_400_000) : 0;
+  const seen = !m.last_used_at ? "no contact yet"
+    : quiet >= QUIET_DAYS ? `quiet ${quiet} days, last contact ${fmtDate(m.last_used_at)}`
+    : `last contact ${fmtDate(m.last_used_at)}`;
   return `connected ${m.created ? fmtDate(m.created) : "recently"} · ${seen}`;
 }
+
+const QUIET_DAYS = 7;
 
 export const CONNECT = {
   nav: "Connect a machine",
@@ -67,15 +72,28 @@ export const CONNECT = {
   noChecksums: "This server publishes no checksums.txt, so nothing here can be verified against it.",
   notPublished: "not published",
   macHead: "After downloading on macOS",
-  macNote: "Line 2 applies to a browser download only, which macOS quarantines. A curl download is not quarantined and that line will say there is no such xattr, which is fine.",
+  macNote: "The xattr line is for a browser download, which macOS quarantines. After a curl download it says there is no such xattr, which is fine.",
   unsigned: "The binary is not signed by Apple.",
   mismatch: "If the hash does not match the row above, stop. Do not run it.",
   versionCheck: "Check what you installed:",
   winHead: "Windows",
   winNote: "The installer covers macOS and Linux only. On Windows, download the .exe and run setup yourself. SmartScreen warns on it, because the binary is unsigned.",
 
-  since: "On this server since",
+  chatHead: "Claude chat",
+  chatNote: "One plugin for Claude Desktop and claude.ai. You sign in through its CSA connector, so the zip holds no secret. Nothing leaves a chat until you type /csa:send-session there. Secrets are stripped first.",
+  chatButton: "Download Chat plugin",
+  chatWarn: "Chat runs plugins on paid Claude plans only. An older plugin from this page no longer sends: remove it and install this one.",
 } as const;
+
+/** What to do with the zip, in order. The domain is this server's own, so each company allows its own. */
+export function chatSteps(base: string): string[] {
+  return [
+    "In Claude, open Plugins, then Add, then Upload plugin, and pick the zip.",
+    "Open Settings, Connectors, CSA. Click Connect, sign in to CSA, and click Allow.",
+    `In Settings, Capabilities, add ${new URL(base).host} to the allowed domains.`,
+    "Start a new chat. Type /csa:send-session to send it. Allow upload_ticket if Claude asks.",
+  ];
+}
 
 /** The macOS recipe for a browser download, in order. Verification comes FIRST: `install.sh` checks
  *  the sha256 and dies on a mismatch, so the hand path must not be the only one that skips it. */

@@ -2,9 +2,9 @@ from analyzer.project import normalize_project
 
 
 def test_cowork_sessions_are_one_project():
-    assert normalize_project("/sessions/charming-quirky-rubin") == "cowork"
-    assert normalize_project("/sessions/charming-quirky-rubin/mnt/.skills") == "cowork"
-    assert normalize_project("/sessions/charming-quirky-rubin/mnt/.remote-plugins/plugin_01") == "cowork"
+    assert normalize_project("/sessions/calm-quiet-otter") == "cowork"
+    assert normalize_project("/sessions/calm-quiet-otter/mnt/.skills") == "cowork"
+    assert normalize_project("/sessions/calm-quiet-otter/mnt/.remote-plugins/plugin_01") == "cowork"
     assert normalize_project(
         "/Users/me/Library/Application Support/Claude/local-agent-mode-sessions/a1/o1/local_x/outputs") == "cowork"
     assert normalize_project(
@@ -18,5 +18,5 @@ def test_paths_that_only_look_like_cowork_keep_their_name():
 
 
 def test_a_folder_mounted_into_cowork_keeps_its_name():
-    assert normalize_project("/sessions/charming-quirky-rubin/mnt/ledger") == "ledger"
-    assert normalize_project("/sessions/charming-quirky-rubin/mnt/ledger/server") == "ledger"
+    assert normalize_project("/sessions/calm-quiet-otter/mnt/ledger") == "ledger"
+    assert normalize_project("/sessions/calm-quiet-otter/mnt/ledger/server") == "ledger"

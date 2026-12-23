@@ -8,7 +8,8 @@ describe("release search routes", () => {
   });
 
   it("redirects retired product tabs to search or settings", () => {
-    expect(ROUTE_ALIASES["/sessions"]).toBe("/");
+    expect(ROUTE_ALIASES["/sessions"]).toBe("/?moved=1");
+    expect(ROUTE_ALIASES["/memory"]).toBe("/?moved=1");
     expect(ROUTE_ALIASES["/entities"]).toBe("/admin/entity-types");
     expect(ROUTE_ALIASES["/analytics"]).toBe("/admin");
     expect(ROUTE_ALIASES["/settings"]).toBe("/admin/models");

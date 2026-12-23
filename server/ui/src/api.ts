@@ -89,7 +89,6 @@ export type AuthConfig = { sso: { name: string; start_url: string } | null; sso_
                            base_url: string | null;
                            // The date this server's client binaries landed on it (checksums.txt
                            // mtime), not an upstream publish date. null when it publishes none.
-                           client_published: string | null;
                            // Who the invite link this browser is carrying names, and which workspace
                            // invited them, from the server's own read of the httpOnly join cookie.
                            // null when there is no live link.
@@ -110,12 +109,12 @@ export async function authConfig(): Promise<AuthConfig> {
     return { sso, sso_required: !!d.sso_required,
              workspace_requests: !!d.workspace_requests,
              archive_days: d.archive_days == null ? null : Number(d.archive_days) || 0,
-             base_url: d.base_url || null, client_published: d.client_published || null,
+             base_url: d.base_url || null,
              join_email: d.join_email || null, join_org: d.join_org || null,
              join_stale: !!d.join_stale };
   } catch {
     return { sso: null, sso_required: false, workspace_requests: false, archive_days: null,
-             base_url: null, client_published: null, join_email: null, join_org: null,
+             base_url: null, join_email: null, join_org: null,
              join_stale: false };
   }
 }

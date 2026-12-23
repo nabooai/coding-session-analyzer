@@ -87,6 +87,8 @@ var secretPatterns = []struct {
 	{"telegram_bot", regexp.MustCompile(tokenStart + `(?P<v>[0-9]{8,10}:AA[A-Za-z0-9_-]{32,})`)},
 	{"slack_webhook", regexp.MustCompile(`https://hooks\.slack\.com/services/T[A-Za-z0-9]+/B[A-Za-z0-9]+/[A-Za-z0-9]{20,}`)},
 	{"azure_key", regexp.MustCompile(`AccountKey=[A-Za-z0-9+/]{86}==`)},
+	// Only the password: user and host stay readable. A reference (`${PW}`, `$PGPASS`) is kept.
+	{"conn_password", regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+:(?P<v>[^\s:/@]+)@`)},
 	// Last, so a token above keeps its own label. Only the `v` group is replaced, and a reference
 	// (credentialReference) is kept. `\\?` takes the escaped quotes of raw JSONL. A quoted key needs a
 	// quoted value, so `"secret":true` is left alone instead of becoming invalid JSON; the value takes an
@@ -125,7 +127,7 @@ var privacyPatterns = []struct {
 	label string
 	re    *regexp.Regexp
 }{
-	{"conn_string", regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+:[^\s:/@]+@\S+`)},
+	{"conn_string", regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+:[^\s/@]+@\S+`)}, // password may already be [REDACTED:conn_password]
 	{"bearer", regexp.MustCompile(`(?i)` + tokenStart + `(?P<v>bearer\s+[A-Za-z0-9._-]{8,})`)},
 	{"email", regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)},
 	// No LEADING \b: the keyword may be glued to a preceding word char (aws_secret_access_key=…,
@@ -160,10 +162,10 @@ func redactReport(p redactPolicy, s string) (string, []string) {
 	sub := func(re *regexp.Regexp, label string) {
 		v := re.SubexpIndex("v")
 		s = re.ReplaceAllStringFunc(s, func(m string) string {
-			head, value := "", m
+			head, value, tail := "", m, ""
 			if v > 0 {
-				at := re.FindStringSubmatchIndex(m)[2*v]
-				head, value = m[:at], m[at:]
+				loc := re.FindStringSubmatchIndex(m)
+				head, value, tail = m[:loc[2*v]], m[loc[2*v]:loc[2*v+1]], m[loc[2*v+1]:]
 				if credentialReference.MatchString(value) {
 					return m
 				}
@@ -175,7 +177,7 @@ func redactReport(p redactPolicy, s string) (string, []string) {
 				seen[label] = true
 				found = append(found, label)
 			}
-			return head + "[REDACTED:" + label + "]"
+			return head + "[REDACTED:" + label + "]" + tail
 		})
 	}
 	for _, pat := range secretPatterns {

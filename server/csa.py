@@ -1094,6 +1094,17 @@ def cmd_org_config(a):
         print(f"{f['name']:18} {f['scope']:11} {str(override):18} {f['value']}")
 
 
+def cmd_org_alias_domain(a):
+    from analyzer import orgs
+    counts = orgs.merge_domain(a.org_id, a.alias, dry_run=a.dry_run)
+    for k, n in counts.items():
+        if n:
+            print(f"  {k}: {n}")
+    verb = "would fold" if a.dry_run else "folded"
+    print(f"{a.org_id}: {verb} {a.alias} into {orgs.domain_of(a.org_id)}. "
+          f"{'' if a.dry_run else 'Its addresses now sign in, ship and count as the same people.'}")
+
+
 def cmd_org_domain(a):
     from analyzer import orgs
     d = orgs.set_domain(a.org_id, a.domain)
@@ -1373,6 +1384,10 @@ def main():
     q.add_argument("org_id"); q.add_argument("domain", nargs="?", default="",
                                              help="e.g. acme.com; omit to clear")
     q.set_defaults(func=cmd_org_domain)
+    q = osub.add_parser("alias-domain", help="fold a former/secondary domain's people into the org's domain")
+    q.add_argument("org_id"); q.add_argument("alias", help="e.g. acme-old.com")
+    q.add_argument("--dry-run", action="store_true", help="count what would change, write nothing")
+    q.set_defaults(func=cmd_org_alias_domain)
     osub.add_parser("overview", help="every workspace with sessions, facts, tokens and spend"
                     ).set_defaults(func=cmd_org_overview)
     q = osub.add_parser("audit", help="admin history for one org (or all): what changed, and when")

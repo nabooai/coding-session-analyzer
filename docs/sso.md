@@ -91,6 +91,29 @@ That check runs at boot only, the same shape as the trap in
 argument) on a running box does nothing visible; the landmine detonates on the next restart. Set the
 domain before you `sso set`, and think twice before clearing one on a box that is already live.
 
+## A renamed domain
+
+When a Workspace changes its primary domain (`old.com` to `new.com`) and keeps the old one as a
+secondary, both addresses are the same person. Bind the org to the new domain, then fold the old one in:
+
+```bash
+csa.py org domain <org> new.com
+csa.py org alias-domain <org> old.com --dry-run   # counts what would change, writes nothing
+csa.py org alias-domain <org> old.com
+```
+
+From then on an `old.com` address is `new.com` everywhere identity is decided:
+- a sign-in whose domain claim is `old.com` lands in the org
+- a token minted before the rename is looked up as the `new.com` address, so laptops keep shipping without re-running setup
+- invites and roles find the person by either address
+
+The command also rewrites the stored identity columns once: session owners, fact authors, tokens,
+invites, reviews, asked-by telemetry and relay accounts. Duplicate person entities are merged. Prose
+(claims, evidence, transcripts) keeps the address it was written with. It is idempotent.
+
+An alias admits sign-ins exactly like the primary domain does, so only alias a domain your
+Workspace still owns.
+
 **The client secret is the first plaintext credential in control.db.** Tokens and invites are
 stored as hashes; the secret is sent to the token endpoint, so it cannot be. A control.db backup
 now carries it, and rotating it is `sso set` again.

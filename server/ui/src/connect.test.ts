@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ASSETS, CONNECT, FIRST_RUN, firstRunSteps, installLine, invitePaste, macSteps, machineLine, modelReady, parseChecksums, setupLine, winSetupLine } from "./connect";
+import { ASSETS, CONNECT, FIRST_RUN, chatSteps, firstRunSteps, installLine, invitePaste, macSteps, machineLine, modelReady, parseChecksums, setupLine, winSetupLine } from "./connect";
 
 const BASE = "https://csa.example.com";
 
@@ -76,8 +76,14 @@ describe("machineLine", () => {
       .toBe("connected 2026-09-05 · no contact yet");
   });
   it("shows the last contact when there is one", () => {
-    expect(machineLine({ hostname: "mbp", created: "2026-09-05T10:00:00Z", last_used_at: "2026-09-06T09:00:00Z" }, d))
+    expect(machineLine({ hostname: "mbp", created: "2026-09-05T10:00:00Z", last_used_at: "2026-09-06T09:00:00Z" }, d,
+                       Date.parse("2026-09-07T09:00:00Z")))
       .toBe("connected 2026-09-05 · last contact 2026-09-06");
+  });
+  it("says how long a machine has been quiet once it passes a week", () => {
+    expect(machineLine({ hostname: "mbp", created: "2026-09-05T10:00:00Z", last_used_at: "2026-09-06T09:00:00Z" }, d,
+                       Date.parse("2026-09-20T09:00:00Z")))
+      .toBe("connected 2026-09-05 · quiet 14 days, last contact 2026-09-06");
   });
 });
 
@@ -132,10 +138,7 @@ describe("what this page may never say", () => {
     expect(collect).toMatch(/uninstall/);
     expect(CONNECT.collectFoot).toMatch(/waits for your yes/);
   });
-  it("says on this server since, never published", () => {
-    // checksums.txt's mtime is when the file landed on THIS box (gh release download / cp stamp it),
-    // not an upstream publish date.
-    expect(CONNECT.since).toBe("On this server since");
+  it("never dates or versions the client", () => {
     for (const s of ALL) expect(s, s).not.toMatch(/published <|version \d/i);
   });
 });
@@ -167,5 +170,20 @@ describe("the admin's first-run steps", () => {
     expect(modelReady(0, "NONE: register a provider on AI Models (or set ANTHROPIC_API_KEY); extraction and recall fail until then")).toBe(false);
     expect(modelReady(0, "Claude via an Anthropic API key from the environment (sonnet); nothing registered on AI Models")).toBe(true);
     expect(modelReady(1, "NONE: anything")).toBe(true);
+  });
+});
+
+describe("chatSteps", () => {
+  it("names this server's own host, never a fixed one", () => {
+    expect(chatSteps(BASE)[2]).toContain("csa.example.com");
+    expect(chatSteps("https://csa.other.test:8443").join(" ")).toContain("csa.other.test:8443");
+  });
+
+  it("ends on the command that sends a chat", () => {
+    expect(chatSteps(BASE).at(-1)).toContain("/csa:send-session");
+  });
+
+  it("uses no em or en dash", () => {
+    for (const s of [...chatSteps(BASE), CONNECT.chatNote, CONNECT.chatWarn, CONNECT.chatButton]) expect(s).not.toMatch(/[—–]/);
   });
 });

@@ -86,7 +86,7 @@ jobs:
       - name: Build + push csa-server (with Claude Code)
         uses: docker/build-push-action@v6
         with:
-          context: .                            # respects server/Dockerfile.dockerignore (server/ and client/ only)
+          context: .                            # respects server/Dockerfile.dockerignore (server/, client/, csa-plugin/)
           file: server/Dockerfile
           target: with-claude-code
           platforms: linux/amd64,linux/arm64

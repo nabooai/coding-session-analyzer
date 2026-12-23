@@ -14,12 +14,18 @@ Modes are ordered levels. Each one redacts strictly more than the one below it.
 
 | mode | level | keeps | strips, on top of the level below | labels |
 |---|---|---|---|---|
-| `secrets` | 0 | emails, names, hostnames, public domains, the key of a credential assignment | high-precision keys and tokens, the value of a credential assignment (`password=...`) | `openai_key` `aws_key` `github_token` `slack_token` `private_key` `jwt` `gcp_key` `stripe_key` `docker_pat` `npm_token` `sendgrid_key` `hf_token` `gitlab_pat` `pypi_token` `telegram_bot` `slack_webhook` `azure_key` `credential` |
+| `secrets` | 0 | emails, names, hostnames, public domains, the key of a credential assignment | high-precision keys and tokens, the password in a connection string, the value of a credential assignment (`password=...`) | `openai_key` `aws_key` `github_token` `slack_token` `private_key` `jwt` `gcp_key` `stripe_key` `docker_pat` `npm_token` `sendgrid_key` `hf_token` `gitlab_pat` `pypi_token` `telegram_bot` `slack_webhook` `azure_key` `conn_password` `credential` |
 | `privacy` | 1 | public domains, names, prose | emails, connection strings, bearer tokens, the whole credential assignment for more keys (`token`, `pwd`, ...) and references, internal-TLD hostnames | `conn_string` `bearer` `email` `credential` `hostname` |
 | `strict` | 2 | anything not on the deny list | your deny terms (names, codenames, customers, hosts, path prefixes) | `denylisted` |
 
 `secrets` is the default. Each match becomes `[REDACTED:<label>]`, and `redact()` returns the text and
 the labels it found. "The minimum of two modes" is the higher level (`redact.max_mode`).
+
+### The connection-string password at `secrets`
+
+`postgres://app:s3cr3t@db.example.com/prod` ships as `postgres://app:[REDACTED:conn_password]@db.example.com/prod`:
+the user and host stay readable, the password does not. A reference (`${PGPASSWORD}`, `$PGPASS`) is kept.
+`privacy` then replaces the whole string.
 
 ### The credential assignment at `secrets`
 
@@ -49,7 +55,7 @@ Applied in this order, after the secret patterns:
 
 | label | pattern |
 |---|---|
-| `conn_string` | `[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+:[^\s:/@]+@\S+` |
+| `conn_string` | `[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+:[^\s/@]+@\S+` |
 | `bearer` | `(?i)\bbearer\s+[A-Za-z0-9._-]{8,}` |
 | `email` | `[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}` |
 | `credential` | `(?i)(?:secret[_-]?key\|private[_-]?key\|encryption[_-]?key\|signing[_-]?key\|password\|passwd\|pwd\|secret\|api[_-]?key\|access[_-]?key\|client[_-]?secret\|token)\b\s*[:=]\s*["']?[^\s"']{4,}` |

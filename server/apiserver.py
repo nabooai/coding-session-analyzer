@@ -14,10 +14,10 @@ from urllib.parse import urlparse, unquote, quote, parse_qs
 from sqlalchemy import and_, column, delete, distinct, exists, func, insert, literal, literal_column, or_, select, table, text
 
 from analyzer import store, ingest, redact, search, route, auth, llm, queue, improve, entity_types, entity_gate, tenant, tracer
-from analyzer import incremental
+from analyzer import chatplugin, incremental
 from analyzer import migrations
 from analyzer import db, models
-from analyzer import cliauth, orgs, sso
+from analyzer import cliauth, oauth, orgs, sso
 from analyzer import analytics, archive, bootstrap, fleet, providers
 from analyzer import gql, pagination
 from analyzer.project import normalize_project        # name-imported: `project` is a param name all over this file
@@ -35,23 +35,18 @@ _ASSET_RE = re.compile(r"^csa-client-(darwin|linux|windows)-(amd64|arm64)(\.exe)
 _JOIN_RE = re.compile(r"^%s[A-Za-z0-9_-]{1,64}$" % orgs.JOIN_PREFIX)
 
 
-def _client_published():
-    """The date this box's client binaries were built (checksums.txt's mtime), or None when it
-    publishes none."""
-    try:
-        return time.strftime("%Y-%m-%d", time.gmtime(os.path.getmtime(
-            os.path.join(CLIENT_DIST, "checksums.txt"))))
-    except OSError:
-        return None
-
 # The pre-auth routes: a closed allowlist, anything not matched here goes through the gate. They run
 # on a machine that has no credential yet. /api/policy is here so `csa-client setup` can show the
 # redaction floor before consent; the floor says how much the server strips, not any corpus data.
-_PUBLIC_EXACT = {"/install", "/cli-auth", "/api/cli-auth/new", "/api/cli-auth/approve", "/api/policy",
+_PUBLIC_EXACT = {"/install", "/install/chat-plugin.zip", "/cli-auth", "/api/cli-auth/new", "/api/cli-auth/approve", "/api/policy",
                  "/api/ui-login", "/api/ui-logout",
                  "/api/sso/start", "/api/sso/callback",  # GETs, so no _COOKIE_POST_OK entry
                  "/api/auth-config",                     # read by the logged-out SPA
-                 "/api/workspace-request"}
+                 "/api/workspace-request",
+                 "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp",
+                 "/.well-known/oauth-authorization-server",
+                 "/oauth/authorize", "/oauth/consent", "/oauth/approve",   # sign-in for Claude's MCP connector
+                 "/oauth/register", "/oauth/token", "/oauth/revoke"}
 _PUBLIC_PREFIXES = ("/latest/", "/api/cli-auth/",        # binaries + the poll endpoint
                     "/join/")                            # an invite link: the invited person has no credential yet
 
@@ -1703,8 +1698,91 @@ class Handler(BaseHTTPRequestHandler):
             return None                                                # non-loopback Host w/o CSA_PUBLIC_URL: refuse
         return "http://%s" % host                                      # loopback dev: plain http is fine
 
+    def _oauth_base(self):
+        """The issuer, or None having sent the 404: OAuth is served only in org mode with a public URL."""
+        base = self._base_url() if auth.current_mode() == "org" else None
+        if base is None:
+            self._send(404, {"ok": False, "error": "not found"})
+        return base
+
+    def _oauth_get(self, p, qs):
+        base = self._oauth_base()
+        if base is None:
+            return
+        cors = (("Access-Control-Allow-Origin", "*"),)
+        if p.startswith("/.well-known/oauth-protected-resource"):
+            return self._send(200, oauth.protected_resource(base), headers=cors)
+        if p == "/.well-known/oauth-authorization-server":
+            return self._send(200, oauth.server_metadata(base), headers=cors)
+        if p == "/oauth/authorize":
+            kind, out = oauth.authorize(qs, base)
+            if kind == "error":
+                return self._send_file(400, oauth.error_page(out), "text/html; charset=utf-8")
+            if kind == "redirect":
+                return self._send(302, b"", "text/plain", headers=(("Location", out),))
+            return self._send_file(200, oauth.bounce("/oauth/consent?req=" + quote(out, safe="")),
+                                   "text/html; charset=utf-8")
+        req = qs.get("req", [""])[0]
+        asked = oauth.pending(req)
+        if asked is None:
+            return self._send_file(410, oauth.error_page("This request expired or was already answered. "
+                                                         "Start again from Claude."), "text/html; charset=utf-8")
+        con = orgs.control_db()
+        who = self._session_identity(con)
+        self._send_file(200, oauth.consent_page(req, asked[0], asked[1], who and who[0],
+                                                who and _org_name(who[1]), auth.sso_config(con),
+                                                who and cliauth.policy(who[1])["archive_days"]),
+                        "text/html; charset=utf-8")
+
+    def _oauth_post(self, p):
+        base = self._oauth_base()
+        if base is None:
+            return
+        n = _content_length(self.headers)
+        if n > 16 * 1024:
+            return self._send(413, {"error": "invalid_request", "error_description": "request body too large"})
+        raw = self.rfile.read(n) or b""
+        cors = (("Access-Control-Allow-Origin", "*"), ("Cache-Control", "no-store"))
+        if p in ("/oauth/token", "/oauth/revoke"):
+            form = parse_qs(raw.decode("utf-8", "replace"))
+            status, body = oauth.exchange(form, base) if p == "/oauth/token" else oauth.revoke(form)
+            return self._send(status, body, headers=cors)
+        try:
+            body = json.loads(raw or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError
+        except (ValueError, UnicodeDecodeError):
+            return self._send(400, {"error": "invalid_request", "error_description": "the body must be a JSON object"})
+        if p == "/oauth/register":
+            status, out = oauth.register(body)
+            return self._send(status, out, headers=cors)
+        if not _same_origin(self.headers):                # /oauth/approve: the consent page, signed in
+            return self._send(401, {"ok": False, "error": "cross-site request refused", "code": "unauthorized"})
+        who = self._session_identity()
+        allow = body.get("allow") is True
+        if allow and who is None:
+            return self._send(401, {"ok": False, "error": "Sign in to CSA in this browser, then try again.",
+                                    "code": "unauthorized"})
+        to = oauth.decide(str(body.get("req", "")), who, allow, base)
+        if to is None:
+            return self._send(410, {"ok": False, "error": "This request expired. Start again from Claude."})
+        self._send(200, {"ok": True, "redirect": to})
+
     def _onboarding_get(self, p, qs):
         """The pre-auth onboarding surface (see _public). Returns True if it handled the request."""
+        if p == "/install/chat-plugin.zip":                # no secret inside: the connector signs each person in
+            base = self._base_url()
+            if auth.current_mode() != "org":
+                self._send(404, {"ok": False, "error": "the Chat plugin signs in with OAuth, which needs CSA_AUTH=org"})
+                return True
+            if base is None:
+                self._send(421, {"ok": False, "error": "server misconfigured: CSA_PUBLIC_URL is not set."})
+                return True
+            self._send_file(200, chatplugin.build(base, oauth.mcp_url(base)), "application/zip")
+            return True
+        if p.startswith(("/.well-known/", "/oauth/")):
+            self._oauth_get(p, qs)
+            return True
         if p == "/install":
             base = self._base_url()
             if base is None:
@@ -1761,7 +1839,6 @@ class Handler(BaseHTTPRequestHandler):
                              # only a single-workspace server can say before sign-in
                              "archive_days": archive.retention_days(sole) if sole else None,
                              "base_url": self._base_url(),     # null: /install would refuse with 421
-                             "client_published": _client_published(),
                              # from this browser's own invite cookie: tells its holder what the link said
                              "join_email": join and join["email"],
                              "join_org": join and _org_name(join["org_id"]),
@@ -1838,7 +1915,12 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(403, {"ok": False, "code": "forbidden", "error": err})
 
     def do_OPTIONS(self):
-        self._send(204, b"")                              # CORS preflight: open, no corpus, carries no credential
+        p = urlparse(self.path).path                      # CORS preflight: open, no corpus, carries no credential
+        if p in ("/oauth/register", "/oauth/token", "/oauth/revoke") or p.startswith("/.well-known/oauth-"):
+            return self._send(204, b"", headers=(("Access-Control-Allow-Origin", "*"),
+                                                 ("Access-Control-Allow-Methods", "GET, POST"),
+                                                 ("Access-Control-Allow-Headers", "Content-Type, Authorization")))
+        self._send(204, b"")
 
     def do_GET(self):
         u = urlparse(self.path)
@@ -2002,6 +2084,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _onboarding_post(self, p):
         """Pre-auth POSTs, each gated on its own terms. Returns True if handled."""
+        if p.startswith("/oauth/"):
+            self._oauth_post(p)
+            return True
         n = _content_length(self.headers)
         if n > 64 * 1024:                                  # a handshake body is a few hundred bytes
             self._send(413, {"ok": False, "error": "request body too large", "code": "payload_too_large"})
@@ -2106,6 +2191,9 @@ class Handler(BaseHTTPRequestHandler):
                 log.exception("onboarding POST %s failed", p)
                 return self._send(500, {"ok": False, "error": "internal error"})
             return self._send(404, {"ok": False, "error": "not found"})
+        presented = auth._bearer_candidates(self.headers)
+        if p == "/api/ingest" and presented and presented[0].startswith(oauth.TICKET_PREFIX):
+            return self._ingest_with_ticket(presented[0])
         ok, principal, err = auth.identify(self.headers, allow_cookie=True)  # before the route check: no route oracle
         if not ok:
             return self._401(err)
@@ -2200,11 +2288,30 @@ class Handler(BaseHTTPRequestHandler):
                 if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", body_owner):
                     return self._send(400, {"ok": False, "code": "bad_request",
                                             "error": "owner must be a valid email address"})
-                on_behalf = body_owner
+                on_behalf = orgs.canonical_email(body_owner, org_id)
             self._send(200, ingest_session(body.get("session_id", ""), body.get("content"),
                                            ident or body_owner or None, dry_run=bool(body.get("dry_run")),
                                            redaction_mode=body.get("redaction_mode"), org_id=org_id,
                                            on_behalf_of=on_behalf))
+
+    def _ingest_with_ticket(self, ticket):
+        """/api/ingest from a chat connected with OAuth: the upload ticket names the person and the one
+        session it may send, and is spent by this request whatever happens next."""
+        n = _content_length(self.headers)
+        if n > MAX_BODY:
+            return self._send(413, {"ok": False, "error": "request body too large", "code": "payload_too_large"})
+        try:
+            body = json.loads(self.rfile.read(n) or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError("body must be an object")
+        except (ValueError, UnicodeDecodeError):
+            return self._send(400, {"ok": False, "error": "invalid JSON body", "code": "bad_request"})
+        sid = str(body.get("session_id") or "")
+        who = oauth.use_ticket(ticket, sid)
+        if who is None:
+            return self._401("upload ticket refused: it was used, expired, or is for another session. Ask for a new one.")
+        self._send(200, ingest_session(sid, body.get("content"), who[0],
+                                       redaction_mode=body.get("redaction_mode"), org_id=who[1]))
 
     # --- /api/org/*: an admin managing their own workspace, the org taken only from the credential ---
     def _org_admin_guard(self, principal):
@@ -2392,7 +2499,7 @@ class Handler(BaseHTTPRequestHandler):
             return None
         con = con or orgs.control_db()
         m = orgs.machine(tok, con=con)
-        if not m or (m["hostname"] == "web" and auth.sso_required(con)):
+        if not m or m["scope"] or (m["hostname"] == "web" and auth.sso_required(con)):
             return None
         return (m["email"], m["org_id"], m["hostname"] == "web-sso")
 
